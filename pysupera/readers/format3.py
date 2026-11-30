@@ -1,13 +1,14 @@
 """
-Format 3 inputs: step, mctruth, hits and presupera files.
+Format 3 inputs: step, mctruth, hits and step_deposit files.
 
 Format 3 splits what :class:`~.format_jaxtpc.JaxtpcHDF5Reader` reads from the
 EDepSim file and the JAXTPC step/hits files:
 
-  step       Geant4 steps and their groups (flat per event), shared by readouts
-  mctruth    particles, primaries, vertices and per-step truth, same step rows
-  hits       per plane the cells of each group (group 2 ids, per volume)
-  presupera  per volume group_to_track and group2_to_group1
+  step          Geant4 steps (flat per event), shared by readouts
+  mctruth       particles, primaries, vertices and per-step truth, same step rows
+  hits          per plane the cells of each group (ids per volume, from 1)
+  step_deposit  per volume the step rows inside it, their charge, photons and
+                group run lengths (the simulation's groups)
 
 The classes here present them the way the reader expects its files, one event at
 a time; the labelling code does not know the difference.  This module is the
@@ -24,28 +25,17 @@ def is_format3(hits_file):
     return cfg is not None and int(cfg.attrs.get('format_version', 0)) >= 3
 
 
-def decode_cells(ds):
-    """Cells (row differences) to mm: (cumsum(k) + cell_offset) * scale_factor."""
-    k = np.cumsum(ds[()].astype(np.int64), axis=0)
-    return (k + float(ds.attrs['cell_offset'])) * float(ds.attrs['scale_factor'])
-
-
 def entry(i):
     return f'entry_{int(i):06d}'
 
 
-def refine_groups(group1, volume, n_volumes):
-    """Group 2: new at every change of group 1 or volume in row order, 1, 2, ... in
-    each volume; 0 outside all volumes.  Also group2 -> group1 per volume."""
-    start = np.ones(len(group1), dtype=bool)
-    start[1:] = (group1[1:] != group1[:-1]) | (volume[1:] != volume[:-1])
-    group2 = np.zeros(len(group1), dtype=np.int32)
-    maps = []
-    for v in range(n_volumes):
-        m = volume == v
-        group2[m] = np.cumsum(start[m])
-        maps.append(group1[m & start])
-    return group2, maps
+def volume_groups(g):
+    """(step rows, group id per row) of one step_deposit volume group."""
+    rows = np.cumsum(g['step_index'][()].astype(np.int64))
+    runs = g['group_runs'][()].astype(np.int64)
+    if runs.sum() != len(rows):
+        raise ValueError(f"{g.name}: group_runs cover {runs.sum()} rows, not {len(rows)}")
+    return rows, np.repeat(np.arange(1, len(runs) + 1, dtype=np.int32), runs)
 
 
 class _PerEvent:
@@ -77,19 +67,19 @@ class TruthFile:
         if not np.array_equal(a, b):
             raise ValueError(f"{truth_path} and {step_path} do not hold the same events")
         self._n = len(a)
-        self._cache = (None, None, None)
+        self._cache = (None, None)
 
     def close(self):
         self._t.close()
         self._s.close()
 
     def step_columns(self, i):
-        """(steps as an EDepSim step table, group 1 per row) of event *i*."""
+        """Steps of event *i* as an EDepSim step table."""
         if self._cache[0] == i:
-            return self._cache[1], self._cache[2]
+            return self._cache[1]
         g = self._s[entry(i)]
         out = np.zeros(int(g['t'].shape[0]), dtype=self._STEP_DTYPE)
-        pos = decode_cells(g['positions']).astype(np.float32)
+        pos = g['positions'][()]
         for k, c in enumerate('xyz'):
             out[c] = pos[:, k]
         for c in ('t', 'theta', 'phi', 'p', 'de', 'dx', 'track_id'):
@@ -97,17 +87,15 @@ class TruthFile:
         part = self._t[entry(i)]['particle'][()]
         out['pdg'] = part['pdg'][out['track_id']]
         out['ancestor_track_id'] = part['ancestor_track_id'][out['track_id']]
-        runs = g['group_run_lengths'][()].astype(np.int64)
-        group1 = np.repeat(np.arange(1, len(runs) + 1, dtype=np.int32), runs)
-        self._cache = (i, out, group1)
-        return out, group1
+        self._cache = (i, out)
+        return out
 
     def __getitem__(self, key):
         table = key.split('/')[0]
         if table in ('particle', 'primary', 'vertex'):
             return _PerEvent(self._n, lambda i: self._t[entry(i)][table][()])
         if table == 'pstep':
-            return _PerEvent(self._n, lambda i: self.step_columns(i)[0])
+            return _PerEvent(self._n, lambda i: self.step_columns(i))
         return self._t[key]
 
     def __contains__(self, key):
@@ -146,7 +134,7 @@ class _Entry:
 
 
 class HitsFile:
-    """hits + presupera (+ step, for the groups), read as a JAXTPC hits file.
+    """hits + step_deposit (+ step, for the tracks), read as a JAXTPC hits file.
 
     The event being read is laid out in an in-memory HDF5 file with the names the
     reader uses; group ids and coordinates are copied unchanged.
@@ -156,13 +144,13 @@ class HitsFile:
               ('group_center_time', 'center_times'), ('offset_py', 'delta_py'),
               ('offset_pz', 'delta_pz'), ('offset_time', 'delta_times'))
 
-    def __init__(self, hits_path, presupera_path, truth):
+    def __init__(self, hits_path, step_deposit_path, truth):
         import h5py
-        if not presupera_path:
+        if not step_deposit_path:
             raise ValueError(f"{hits_path} is format 3 and needs "
-                             f"reader.jaxtpc_presupera_path")
+                             f"reader.jaxtpc_step_deposit_path")
         self._hits = h5py.File(hits_path, 'r')
-        self._pre = h5py.File(presupera_path, 'r')
+        self._pre = h5py.File(step_deposit_path, 'r')
         self._truth = truth
         self.filename = self._hits.filename
         self._mem = None
@@ -189,31 +177,14 @@ class HitsFile:
         return self[k] if k in self else default
 
     def volumes(self, key):
-        """Per volume (rows of the event's steps, group 2 of those rows)."""
-        steps, group1 = self._truth.step_columns(self.event_of[key])
-        ranges = self._hits['config/volume_ranges'][()].astype(np.float64) / 10.0
-        cm = np.c_[steps['x'], steps['y'], steps['z']].astype(np.float32) / np.float32(10.0)
-        vol = np.full(len(cm), -1, dtype=np.int32)
-        for v, r in enumerate(ranges):
-            m = np.ones(len(cm), dtype=bool)
-            for a in range(3):
-                m &= (cm[:, a] >= r[a, 0]) & (cm[:, a] < r[a, 1])
-            vol[m] = v
-        group2, maps = refine_groups(group1, vol, len(ranges))
+        """Per volume (rows of the event's steps, group id of those rows)."""
+        n_steps = len(self._truth.step_columns(self.event_of[key]))
+        e = self._pre[key]
         out = []
-        for v in range(len(ranges)):
-            rows = np.flatnonzero(vol == v)
-            p = self._pre[key][f'volume_{v}']
-            if len(rows) != int(p.attrs['n_steps']):
-                raise ValueError(f"{key}/volume_{v}: {len(rows)} steps, the simulation "
-                                 f"had {int(p.attrs['n_steps'])}")
-            if 'deposit_to_group' in p:              # the simulation regrouped
-                g = p['deposit_to_group'][()]
-            else:
-                if not np.array_equal(maps[v], p['group2_to_group1'][()]):
-                    raise ValueError(f"{key}/volume_{v}: groups rebuilt from the step "
-                                     f"file differ from group2_to_group1")
-                g = group2[rows]
+        for v in range(int(e.attrs['n_volumes'])):
+            rows, g = volume_groups(e[f'volume_{v}'])
+            if len(rows) and (rows[0] < 0 or rows[-1] >= n_steps):
+                raise ValueError(f"{key}/volume_{v}: step rows outside the step file")
             out.append((rows, g))
         return out
 
@@ -228,15 +199,18 @@ class HitsFile:
         for a in ('job_id', 'job_event', 'source_index', 'source_event_idx'):
             if a in src.attrs and src.attrs[a] != pre.attrs.get(a):
                 raise ValueError(f"{key} is not the same event in the hits and "
-                                 f"presupera files ({a})")
+                                 f"step_deposit files ({a})")
         pixel = self._hits['config'].attrs['readout_type'] in ('pixel', b'pixel')
         ev = self._mem.create_group(key)
+        track = self._truth.step_columns(self.event_of[key])['track_id']
         for v, (rows, g) in enumerate(self.volumes(key)):
             name = f'volume_{v}'
             vg = ev.create_group(name)
             vg.attrs['n_actual'] = len(rows)
-            # group ids start at 1: row 0 is unused, as in the older files
-            vg['group_to_track'] = np.r_[np.int32(0), pre[name]['group_to_track'][()]]
+            # a group is one track: its first row's.  Ids start at 1: row 0 is
+            # unused, as in the older files
+            first = np.flatnonzero(np.r_[True, g[1:] != g[:-1]]) if len(g) else []
+            vg['group_to_track'] = np.r_[np.int32(0), track[rows[first]].astype(np.int32)]
             vg['deposit_to_group'] = g
             if name not in src:
                 continue

@@ -793,6 +793,10 @@ def main(cfg: DictConfig) -> None:
                 _sources.append(getattr(store, 'last_input', None) or 0,
                                 getattr(store, 'last_input_event', event_idx),
                                 getattr(store, 'last_jaxtpc_entry', None))
+                if hasattr(writer, 'set_event_ids'):
+                    _id = _sources.identity(len(_sources) - 1)
+                    if _id is not None:
+                        writer.set_event_ids(_id)
                 if _labels is not None:
                     # Partitioner ids -> the ids written: rows of this event.
                     for _d in _labels:

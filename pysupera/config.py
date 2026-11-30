@@ -541,7 +541,7 @@ def build_reader(cfg: DictConfig):
         d = inputs[0]
         return _build_one_reader(cfg, fmt, d["edepsim"], d["jaxtpc_step"] or None,
                                  d["jaxtpc_hits"] or None, d["jaxtpc_sensor"] or None,
-                                 d.get("jaxtpc_presupera") or None)
+                                 d.get("jaxtpc_step_deposit") or None)
     from pysupera.readers.chain import ChainReader
     readers = []
     try:
@@ -549,7 +549,7 @@ def build_reader(cfg: DictConfig):
             readers.append(_build_one_reader(
                 cfg, fmt, d["edepsim"], d["jaxtpc_step"] or None,
                 d["jaxtpc_hits"] or None, d["jaxtpc_sensor"] or None,
-                d.get("jaxtpc_presupera") or None))
+                d.get("jaxtpc_step_deposit") or None))
     except BaseException:
         for r in readers:
             r.close()
@@ -566,7 +566,7 @@ def _is_list(v):
 _JAXTPC_PATH_KEYS = (("jaxtpc_seg_path", "jaxtpc_step"),
                      ("jaxtpc_inst_path", "jaxtpc_hits"),
                      ("jaxtpc_sensor_path", "jaxtpc_sensor"),
-                     ("jaxtpc_presupera_path", "jaxtpc_presupera"))
+                     ("jaxtpc_step_deposit_path", "jaxtpc_step_deposit"))
 
 
 def reader_inputs(cfg: DictConfig) -> list:
@@ -598,13 +598,13 @@ def reader_inputs(cfg: DictConfig) -> list:
         else:
             vals = [str(v) if v else ""] * len(paths)
         for d, x in zip(inputs, vals):
-            if x or role != "jaxtpc_presupera":    # only format 3 has one
+            if x or role != "jaxtpc_step_deposit":    # only format 3 has one
                 d[role] = x
     return inputs
 
 
 def _build_one_reader(cfg, fmt, path, seg_path, inst_path, sensor_path,
-                      presupera_path=None):
+                      step_deposit_path=None):
     """The reader of one input (see :func:`build_reader`)."""
     if fmt == "edepsim_h5":
 
@@ -640,7 +640,7 @@ def _build_one_reader(cfg, fmt, path, seg_path, inst_path, sensor_path,
                 edepsim_path              = path,
                 seg_path                  = str(seg_path),
                 inst_path                 = str(inst_path),
-                presupera_path            = presupera_path,
+                step_deposit_path         = step_deposit_path,
                 vertex_key                = str(cfg.reader.get("vertex_key",
                                                 "vertex/geant4")),
                 particle_key              = str(cfg.reader.get("particle_key",

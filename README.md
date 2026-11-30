@@ -747,10 +747,16 @@ stores each point **once**. On a two-event file that is 6.4 MiB → 1.7 MiB.
 One `entry_NNNNNN` per event with `particles/` and `interactions/` (the columns
 below, without `pc_*`) and, per `volume_N`, `fragment_id` and `is_le`, where row
 g-1 is group g. Vectors are float32. There are no points or hit labels.
+`geant4_trackid` and `geant4_parent_trackid` are written as `track_id` and
+`parent_track_id`: they are the mctruth particle row (the step file's `track_id`),
+not Geant4's track id. Each `entry_NNNNNN` has the dprod `event_id`, `job_id` and
+`job_event` as attributes.
 
-Format 3 inputs (step, mctruth, hits and presupera files): `io.input_path` is the
+Format 3 inputs (step, mctruth, hits and step_deposit files): `io.input_path` is the
 mctruth file, `reader.jaxtpc_seg_path` the step file, `reader.jaxtpc_inst_path` the
-hits file and `reader.jaxtpc_presupera_path` the presupera file.
+hits file and `reader.jaxtpc_step_deposit_path` the step_deposit file. The groups
+are the simulation's, read from `step_deposit` (`group_runs` over its `step_index`
+rows); a group's track is its first step's.
 
 ### Layout
 

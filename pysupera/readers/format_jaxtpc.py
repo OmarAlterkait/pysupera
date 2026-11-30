@@ -535,7 +535,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         pixel_geometry: list | None = None,
         step_key: str = 'pstep/lar_vol',
         truth_segments: bool = False,
-        presupera_path: str | None = None,
+        step_deposit_path: str | None = None,
     ) -> None:
         import h5py
 
@@ -651,7 +651,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
             # edepsim_path names the mctruth file, seg_path the step file
             self._edepsim_file = TruthFile(edepsim_path, seg_path)
             self._seg_file     = None
-            self._inst_file    = HitsFile(inst_path, presupera_path,
+            self._inst_file    = HitsFile(inst_path, step_deposit_path,
                                           self._edepsim_file)
         else:
             self._edepsim_file = h5py.File(edepsim_path, 'r')
@@ -1566,8 +1566,10 @@ class JaxtpcHDF5Reader(EventReaderBase):
 
     @staticmethod
     def _volume_names(ev):
-        """Volume subgroups of one event, in the order the seg loader uses."""
-        return sorted(k for k in ev.keys() if k.startswith('volume_'))
+        """Volume subgroups of one event, by volume id (the order the seg loader
+        uses; volume_10 after volume_9)."""
+        return sorted((k for k in ev.keys() if k.startswith('volume_')),
+                      key=lambda k: int(k.split('_')[1]))
 
     def close(self) -> None:
         """Close all open HDF5 file handles."""
@@ -1593,7 +1595,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         return ``{'n_actual': 0}``.
         """
         if self._format3:
-            steps, _ = self._edepsim_file.step_columns(self._inst_file.event_of[event_key])
+            steps = self._edepsim_file.step_columns(self._inst_file.event_of[event_key])
             out = []
             for rows, _g in self._inst_file.volumes(event_key):
                 st = steps[rows]

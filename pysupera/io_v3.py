@@ -468,13 +468,22 @@ class EventWriterV3:
         self.close()
 
 
+#: label-layout names of particle columns whose content is not what the other
+#: layout's name says (they hold the mctruth row, not the Geant4 track id)
+_LABEL_NAMES = {"geant4_trackid": "track_id", "geant4_parent_trackid": "parent_track_id"}
+
+
 class LabelWriter(EventWriterV3):
     """Labels only, one group per event (``io.layout=label``)::
 
-        entry_NNNNNN/particles/<column>      as in the other layout, without pc_*
+        entry_NNNNNN/particles/<column>      as in the other layout, without pc_*;
+                                             geant4_trackid and geant4_parent_trackid
+                                             are track_id and parent_track_id: the
+                                             mctruth particle row (step file track_id)
         entry_NNNNNN/interactions/<column>   likewise; part_* index particles
         entry_NNNNNN/volume_V/fragment_id    row g-1 is group g of volume V (-1 none)
         entry_NNNNNN/volume_V/is_le          likewise
+        entry_NNNNNN attrs                   event_id, job_id, job_event (dprod input)
         events/, inputs/, issues/            as in the other layout
 
     No points and no per-hit labels: a hit's fragment is that of its group.
@@ -500,14 +509,21 @@ class LabelWriter(EventWriterV3):
         g.create_dataset(name, data=x, **(dict(chunks=x.shape, **self._zkw)
                                           if x.size else {}))
 
+    def set_event_ids(self, ids):
+        """Identity of the event just appended ({event_id, job_id, job_event})."""
+        for k, v in ids.items():
+            if v is not None:
+                self._entry.attrs[k] = int(v)
+
     def append_event(self, layout):
+        import h5py
         self._entry = e = self._f.create_group(f"entry_{self._n_events:06d}")
         g = e.create_group("particles")
         for c in COLUMNS:
             if "pc_" not in c:
                 # kinematics come from float32 tables and steps
                 dt = np.float32 if _DTYPE[c] is np.float64 else _DTYPE[c]
-                self._put(g, c, np.asarray(layout.columns[c], dtype=dt))
+                self._put(g, _LABEL_NAMES.get(c, c), np.asarray(layout.columns[c], dtype=dt))
         g = e.create_group("interactions")
         inter = layout.interactions or {}
         for c in INTER_COLUMNS:
@@ -515,8 +531,9 @@ class LabelWriter(EventWriterV3):
                 continue
             x = inter.get(c, ())
             if c in _INTER_STR:
-                self._put(g, c, np.array([v if isinstance(v, bytes) else str(v).encode()
-                                          for v in x], dtype="S"))
+                # variable length: an all-empty column is not a 1-byte type
+                g.create_dataset(c, data=[v.decode() if isinstance(v, bytes) else str(v)
+                                          for v in x], dtype=h5py.string_dtype())
             else:
                 self._put(g, c, np.asarray(x, dtype=_INTER_DTYPE[c]))
         self._n_events += 1
