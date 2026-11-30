@@ -128,8 +128,8 @@ def extract(src: str, dst: str, n_events: int = 3, level: int = 4,
         for ek in events:
             # the entry's identity (source_event_idx, event_id, job_id, ...)
             fout.require_group(ek).attrs.update(fin[ek].attrs)
-            for vol in sorted(k for k in fin[ek].keys()
-                              if k.startswith("volume_")):
+            for vol in sorted((k for k in fin[ek].keys() if k.startswith("volume_")),
+                              key=lambda k: int(k.split("_")[1])):
                 vg = fin[f"{ek}/{vol}"]
                 for plane in _plane_names(vg):
                     planes.add(plane)
