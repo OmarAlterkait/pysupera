@@ -753,7 +753,10 @@ g-1 is group g. Vectors are float32. There are no points or hit labels.
 not Geant4's track id. Each `entry_NNNNNN` has the dprod `event_id`, `job_id` and
 `job_event` as attributes. An input event without a JAXTPC entry (skipped by the
 simulation) is left out and leaves a gap in the numbers, as in the JAXTPC files, so
-an entry has the number of its event in a JAXTPC file merged from the same inputs.
+an entry has the number of its event in a JAXTPC file merged from the same inputs,
+in the same order, when JAXTPC processed every event of each input (no `--events`
+limit). If no input event has an entry although the JAXTPC files hold entries, the
+files do not go with the inputs and the run stops.
 
 Format 3 inputs (step, mctruth, hits and step_deposit files): `io.input_path` is the
 mctruth file, `reader.jaxtpc_seg_path` the step file, `reader.jaxtpc_inst_path` the

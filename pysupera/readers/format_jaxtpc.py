@@ -965,8 +965,15 @@ class JaxtpcHDF5Reader(EventReaderBase):
         from ..identity import read_dprod_events
         f = self._inst_file
         keys = [k for k in f.keys() if k.startswith('entry_')]
+        #: entries in the JAXTPC file (any event's), to tell a wrong pairing
+        #: from a file whose events were all skipped
+        self._n_file_entries = len(keys)
         if not keys:
-            return None
+            # format 1 names its events event_NNN; a file with neither has no
+            # event at all (the simulation skipped every one)
+            if any(k.startswith('event_') for k in f.keys()):
+                return None
+            return [None] * self._n_events
         cfg = f.get('config')
         srcs = []
         if cfg is not None and 'source_files' in cfg:
@@ -1006,9 +1013,11 @@ class JaxtpcHDF5Reader(EventReaderBase):
             ids = getattr(self, '_dprod_ids', None)
             who = (f" (job {int(ids['job_id'][index])}, event "
                    f"{int(ids['job_event'][index])})" if ids is not None else "")
-            raise MissingEntry(
+            e = MissingEntry(
                 f"EDepSim event {index}{who} of {self._edepsim_path} has no "
                 f"entry in the JAXTPC file {self._inst_path}")
+            e.n_file_entries = getattr(self, '_n_file_entries', 0)
+            raise e
         ref = self._inst_file[key].attrs
         for name, fh in (('seg', self._seg_file), ('sensor', self._sensor_file)):
             if fh is None:

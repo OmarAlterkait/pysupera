@@ -80,19 +80,30 @@ def _events(store, issues, max_events=-1):
     the JAXTPC files have no entry for (the simulation skipped it) is left
     out and recorded in *issues* (``NO_JAXTPC_ENTRY``, for the whole file:
     it has no row).  *max_events* >= 0 reads only that many inputs.
+
+    If no event has an entry although the JAXTPC files hold some, the files
+    do not go with the inputs: that raises.
     """
     from pysupera.issues import Issue
     from pysupera.readers.format_jaxtpc import MissingEntry
     n = len(store) if max_events < 0 else min(max_events, len(store))
+    n_read, with_entries = 0, 0
     for i in range(n):
         try:
             particles = store[i]
         except MissingEntry as e:
+            with_entries = max(with_entries, getattr(e, 'n_file_entries', 0))
             issues.record(Issue.NO_JAXTPC_ENTRY, f"{e}; left out")
             print(f"[run] input event {i}: no JAXTPC entry (skipped by the "
                   f"simulation); left out")
             continue
+        n_read += 1
         yield i, particles
+    if n and not n_read and with_entries:
+        raise ValueError(
+            f"none of the {n} input event(s) has an entry in the JAXTPC files, "
+            f"which hold {with_entries} entries: the JAXTPC files are not the "
+            f"ones made from these inputs")
 
 
 def _wholly_outside_window(hit_stats):

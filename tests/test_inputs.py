@@ -185,6 +185,17 @@ def test_missing_entry_and_mismatched_files(tmp_path):
         _reader(e7, h, seg=s)._entry_key(0)
 
 
+def test_a_format3_file_without_entries_pairs_nothing(tmp_path):
+    """Every event skipped: no entry_ groups, which is not format 1."""
+    e7 = _edepsim(str(tmp_path / "e7.h5"), job=7)
+    h = _jaxtpc(str(tmp_path / "hits.h5"), [e7], [])
+    r = _reader(e7, h)
+    assert r._entries == [None, None, None]
+    with pytest.raises(MissingEntry) as e:
+        r._entry_key(0)
+    assert e.value.n_file_entries == 0
+
+
 def test_format1_files_keep_event_names(tmp_path):
     e = _edepsim(str(tmp_path / "e.h5"))
     with h5py.File(tmp_path / "hits.h5", "w") as f:
@@ -250,6 +261,19 @@ def test_an_event_without_a_jaxtpc_entry_is_left_out_and_recorded():
     log = IssueLog()
     assert [i for i, _ in _events(_Gappy(4, "a"), log, max_events=2)] == [0]
     assert len(log) == 1
+    # no event has an entry, the file has none either: every event skipped
+    def _none(n_file_entries):
+        class _All(_Fake):
+            def __getitem__(self, i):
+                e = MissingEntry(f"event {i} has no entry")
+                e.n_file_entries = n_file_entries
+                raise e
+        return _All(3, "c")
+    log = IssueLog()
+    assert list(_events(_none(0), log)) == [] and len(log) == 3
+    # ... but the file has entries: the files do not go with the inputs
+    with pytest.raises(ValueError, match="not the ones made from these inputs"):
+        list(_events(_none(5), IssueLog()))
     # any other error still stops the run
     class _Broken(_Fake):
         def __getitem__(self, i):
