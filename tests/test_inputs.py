@@ -18,7 +18,7 @@ from omegaconf import OmegaConf
 from pysupera.config import reader_inputs
 from pysupera.identity import EventSources, read_dprod_events
 from pysupera.readers.chain import ChainReader
-from pysupera.readers.format_jaxtpc import JaxtpcHDF5Reader
+from pysupera.readers.format_jaxtpc import JaxtpcHDF5Reader, MissingEntry
 
 
 # ── reader_inputs ──────────────────────────────────────────────────────────────
@@ -177,7 +177,7 @@ def test_missing_entry_and_mismatched_files(tmp_path):
     ents = [dict(source_index=0, source_event_idx=i, job_id=7, job_event=i) for i in range(2)]
     h = _jaxtpc(str(tmp_path / "hits.h5"), [e7], ents)
     r = _reader(e7, h)
-    with pytest.raises(KeyError, match="has no entry"):
+    with pytest.raises(MissingEntry, match=r"event 2 \(job 7, event 2\) .* has no entry"):
         r._entry_key(2)
     s = _jaxtpc(str(tmp_path / "step.h5"), [e7],
                 [dict(source_index=0, source_event_idx=i, job_id=7, job_event=1 - i) for i in range(2)])
@@ -226,3 +226,33 @@ def test_event_sources_without_ids_and_mixed(tmp_path):
         assert "event_id" not in f["events"] and f["events/jaxtpc_entry"][0] == -1
     with pytest.raises(ValueError, match="some do not"):
         EventSources([{"edepsim": plain}, {"edepsim": _edepsim(str(tmp_path / "d.h5"), job=1)}])
+
+
+# ── an event the simulation skipped ───────────────────────────────────────────
+
+def test_an_event_without_a_jaxtpc_entry_is_left_out_and_recorded():
+    """The run goes on: the event is left out, an issue says which it was."""
+    from pysupera._run import _events
+    from pysupera.issues import Issue, IssueLog
+
+    class _Gappy(_Fake):
+        def __getitem__(self, i):
+            if i == 1:
+                raise MissingEntry(f"EDepSim event {i} (job 7, event {i}) of e.h5 "
+                                   f"has no entry in the JAXTPC file h.h5")
+            return super().__getitem__(i)
+
+    log = IssueLog()
+    got = list(_events(_Gappy(4, "a"), log))
+    assert got == [(0, ["a", 0]), (2, ["a", 2]), (3, ["a", 3])]
+    assert log.code == [int(Issue.NO_JAXTPC_ENTRY)] and log.event == [-1]
+    assert "(job 7, event 1)" in log.message[0]
+    log = IssueLog()
+    assert [i for i, _ in _events(_Gappy(4, "a"), log, max_events=2)] == [0]
+    assert len(log) == 1
+    # any other error still stops the run
+    class _Broken(_Fake):
+        def __getitem__(self, i):
+            raise ValueError("not the same event")
+    with pytest.raises(ValueError):
+        list(_events(_Broken(2, "b"), IssueLog()))
