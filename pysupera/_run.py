@@ -365,6 +365,14 @@ def main(cfg: DictConfig) -> None:
                 'energy_mantissa_bits': (cfg.io.get('points', {}) or {}).get(
                     'energy_mantissa_bits', None),
             })
+            # The geometry the *_nominal columns were made with (pysupera.nominal).
+            _dg = getattr(store, 'drift_geometry', None)
+            if _dg is not None:
+                import json as _json
+                writer.set_meta({'nominal_geometry': _json.dumps(dict(
+                    ranges_mm=_dg.ranges_mm.tolist(),
+                    drift_direction=_dg.drift_direction.tolist(),
+                    velocity_mm_us=_dg.velocity_mm_us))})
 
             # What the run noticed but did not stop for, written to issues/.
             from pysupera.issues import Issue, IssueLog
@@ -791,7 +799,8 @@ def main(cfg: DictConfig) -> None:
                                        keep=_keep,
                                        kinematics=_tk,
                                        inst_kinematics=_inst_kin,
-                                       frag_kinematics=_frag_kin)
+                                       frag_kinematics=_frag_kin,
+                                       drift_geometry=getattr(store, 'drift_geometry', None))
                 writer.append_event(_layout, entry=_in_idx)
                 # ── Voxel mapping ──────────────────────────────────────────
                 # Built from the final particle list, so split particles carry
