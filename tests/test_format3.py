@@ -69,9 +69,11 @@ def test_two_hits_files_open_at_once():
 
 def test_label_entries_keep_the_input_numbering(tmp_path):
     """An input event left out leaves a gap, as in the JAXTPC files."""
-    cols = {c: (np.zeros((1, 4)) if c in _VEC4 else np.zeros(1).astype(_DTYPE[c]))
+    cols = {c: (np.zeros((1, _width(c))) if _width(c) > 1 else np.zeros(1).astype(_DTYPE[c]))
             for c in COLUMNS}
-    inter = {c: ([b''] if c in _INTER_STR else np.zeros(1)) for c in INTER_COLUMNS}
+    inter = {c: ([b''] if c in _INTER_STR else
+                 np.zeros((1, _width(c))) if _width(c) > 1 else np.zeros(1))
+             for c in INTER_COLUMNS}
     p = str(tmp_path / 'l.h5')
     with LabelWriter(p) as w:
         for entry in (0, 2):
