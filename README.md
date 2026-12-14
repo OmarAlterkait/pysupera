@@ -1025,8 +1025,9 @@ deposits the group collected ([`pysupera.kinematics`](pysupera/kinematics.py);
   where the truth cloud puts it. So steps follow their deposits through
   defragmentation, absorption and shower merging, as the points do.
 - Only *counted* steps are used — the root attribute `kinematics_steps`:
-  `visible` with JAXTPC (the step's group left an entry on a readout plane),
-  `all` with plain EDepSim — and of those only the steps of a Geant4 particle
+  `visible` with JAXTPC (the step's group left an entry on a readout plane
+  and, format 4, the step's own charge reached a plane inside the readout
+  window: `in_window`), `all` with plain EDepSim — and of those only the steps of a Geant4 particle
   that has a non-LE member in the instance. A blob absorbed from an
   unrelated particle is part of the picture but not of the trajectory, and
   can be later than all of it. A photon's conversion pair counts as non-LE
@@ -1051,6 +1052,19 @@ deposits the group collected ([`pysupera.kinematics`](pysupera/kinematics.py);
 - `first_pos` can be far from `start_pos`: a photon deposits only once it
   converts, and a particle the readout did not see at first is first seen
   later.
+- **In the hits' frame** (format 4.3, `first_pos_nominal`, `last_pos_nominal`,
+  and the interactions' `vertex_nominal`): where the readout put the point.
+  The hits are in the nominal drift frame -- x from the arrival time, as if
+  every interaction were at Geant4 t = 0 and the drift uniform; y, z where
+  the charge reached the anode. JAXTPC records per step what its drift did
+  beyond that (step_deposit `drift_shift`: space charge's change of the
+  drift time as an x shift and its transverse displacement; 0 without space
+  charge), and a point takes the shift of the step nearest to it in its
+  volume: `(x - drift_direction * v * t, y, z) + drift_shift`
+  ([`pysupera.nominal`](pysupera/nominal.py)). For an end point that is its
+  own step's; for a vertex the nearest charge's. `*_status`: 0 ok, 1
+  outside every volume, 2 no position, 3 no readout geometry, 4 no step in
+  its volume. Match a keypoint only against hits of its own volume.
 
 All float64, although the input is float32, so that `E − mass` keeps a slow
 nucleus's kinetic energy: a float32 E for ⁴⁰Ar resolves only ~2 keV.

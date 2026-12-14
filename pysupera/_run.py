@@ -800,7 +800,8 @@ def main(cfg: DictConfig) -> None:
                                        kinematics=_tk,
                                        inst_kinematics=_inst_kin,
                                        frag_kinematics=_frag_kin,
-                                       drift_geometry=getattr(store, 'drift_geometry', None))
+                                       drift_geometry=getattr(store, 'drift_geometry', None),
+                                       step_drift=getattr(store, 'last_step_drift', None))
                 writer.append_event(_layout, entry=_in_idx)
                 # ── Voxel mapping ──────────────────────────────────────────
                 # Built from the final particle list, so split particles carry
