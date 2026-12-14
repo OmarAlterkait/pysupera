@@ -598,7 +598,7 @@ def reader_inputs(cfg: DictConfig) -> list:
         else:
             vals = [str(v) if v else ""] * len(paths)
         for d, x in zip(inputs, vals):
-            if x or role != "jaxtpc_step_deposit":    # only format 3 has one
+            if x or role != "jaxtpc_step_deposit":    # only format 4 has one
                 d[role] = x
     return inputs
 

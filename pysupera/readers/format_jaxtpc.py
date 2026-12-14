@@ -648,14 +648,14 @@ class JaxtpcHDF5Reader(EventReaderBase):
 
         # Open all three files for the lifetime of the reader.
         with h5py.File(inst_path, 'r') as _f:
-            from .format3 import is_format3
-            self._format3 = is_format3(_f)
-            if hit_reference_tick is None and self._format3:
+            from .format4 import is_format4
+            self._format4 = is_format4(_f)
+            if hit_reference_tick is None and self._format4:
                 # the window opens pre_window_us before Geant4 t = 0
                 _a = _f['config'].attrs
                 self._hit_reference_tick = float(_a['pre_window_us']) / float(_a['time_step_us'])
-        if self._format3:
-            from .format3 import TruthFile, HitsFile
+        if self._format4:
+            from .format4 import TruthFile, HitsFile
             # edepsim_path names the mctruth file, seg_path the step file
             self._edepsim_file = TruthFile(edepsim_path, seg_path)
             self._seg_file     = None
@@ -678,7 +678,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         #: EDepSim event index -> JAXTPC entry group; None: format-1 files,
         #: whose event_NNN is the EDepSim event index itself.
         self._entries = self._map_entries()
-        if self._format3:
+        if self._format4:
             self._inst_file.event_of = {
                 k: i for i, k in enumerate(self._entries) if k is not None}
         #: The JAXTPC entry (index into the entry_NNNNNN groups) of the
@@ -1003,7 +1003,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
                 f"{self._inst_path}: its inputs share a file name "
                 f"({', '.join(srcs)}), so its entries cannot be paired with "
                 f"{self._edepsim_path} by name")
-        me = os.path.basename(self._seg_path if getattr(self, '_format3', False)
+        me = os.path.basename(self._seg_path if getattr(self, '_format4', False)
                               else self._edepsim_path)
         return [by_src.get((me, i)) for i in range(self._n_events)]
 
@@ -1618,7 +1618,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         ``charge`` (N,), and ``n_actual`` (int).  Volumes with no segments
         return ``{'n_actual': 0}``.
         """
-        if self._format3:
+        if self._format4:
             steps = self._edepsim_file.step_columns(self._inst_file.event_of[event_key])
             out = []
             for rows, _g in self._inst_file.volumes(event_key):

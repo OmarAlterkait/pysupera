@@ -758,11 +758,17 @@ in the same order, when JAXTPC processed every event of each input (no `--events
 limit). If no input event has an entry although the JAXTPC files hold entries, the
 files do not go with the inputs and the run stops.
 
-Format 3 inputs (step, mctruth, hits and step_deposit files): `io.input_path` is the
-mctruth file, `reader.jaxtpc_seg_path` the step file, `reader.jaxtpc_inst_path` the
-hits file and `reader.jaxtpc_step_deposit_path` the step_deposit file. The groups
-are the simulation's, read from `step_deposit` (`group_runs` over its `step_index`
-rows); a group's track is its first step's.
+Format 4 inputs (edep-sim step and mctruth files, JAXTPC hits, step_deposit and
+corr files; `pysupera/readers/format4.py`): `io.input_path` is the mctruth file,
+`reader.jaxtpc_seg_path` the step file, `reader.jaxtpc_inst_path` the hits file and
+`reader.jaxtpc_step_deposit_path` the step_deposit file; the corr file is found
+beside it (`<task>/corr/X_corr_Y.h5`). The step file is in position order and
+carries no particle identity: the steps are read in Geant4 order through mctruth
+`steps/step_row`, with `steps/track_id` and `steps/p`. The groups are the
+simulation's, read from `step_deposit`'s `group` column; a group's track is its
+steps'. The hits file numbers its groups per plane; corr gives each its volume
+group. Format-3 files are refused; JAXTPC's `production/migrate_f3.py` rewrites
+them as format 4.
 
 ### Layout
 
@@ -1458,7 +1464,7 @@ effect this mode exists to measure is calibrated away instead of measured.
 | anode face | `config/volume_ranges` in the hits file — read for you |
 | drift velocity, sampling period | the JAXTPC **sensor** file, via `reader.jaxtpc_sensor_path` |
 | pixel pitch, drift direction | `reader.pixel_pitch_mm`, `reader.pixel_drift_direction` — no output file records these |
-| reference tick | `reader.hit_reference_tick`; not set: the hits file's pre-window (format 3), else 0 |
+| reference tick | `reader.hit_reference_tick`; not set: the hits file's pre-window (format 4), else 0 |
 
 The reader applies them as given, converts each group's hit centre, and
 measures the distance to the deposits behind it. A disagreement raises,
