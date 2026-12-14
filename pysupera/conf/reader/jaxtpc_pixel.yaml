@@ -24,8 +24,9 @@ jaxtpc_seg_path: ???
 # Path to the JAXTPC inst/hits HDF5 file.
 jaxtpc_inst_path: ???
 
-# Format 3 only (then io.input_path is the mctruth file and jaxtpc_seg_path the
-# step file): the step_deposit file of the same JAXTPC run.
+# Format 4 only (then io.input_path is the mctruth file and jaxtpc_seg_path the
+# step file): the step_deposit file of the same JAXTPC run. Its corr file is
+# found beside it (<task>/corr/X_corr_Y.h5).
 jaxtpc_step_deposit_path: ~
 
 # ---------------------------------------------------------------------------
@@ -152,7 +153,7 @@ pixel_geometry_from_fit: false
 # displacement instead pushes charge off the end of the window, where it is
 # never recorded.  Both are counted in the run report, and neither is clipped.
 #
-# Not set: the pre-window recorded in the hits file (format 3), else 0.
+# Not set: the pre-window recorded in the hits file (format 4), else 0.
 hit_reference_tick: ~
 
 # What lands in the energy column, when point_source=hits.

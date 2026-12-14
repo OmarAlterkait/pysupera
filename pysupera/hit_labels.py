@@ -119,7 +119,7 @@ def check_pixel_labels(labels):
     A hit off the sensor has no sensor pixel to be traced from, so it must
     carry -1; a hit on one was partitioned, so it must carry a fragment.
     Either failing means the labels and the model's input disagree about
-    which pixels exist.  A pixel plane without ``on_sensor`` is a format 3
+    which pixels exist.  A pixel plane without ``on_sensor`` is a format 4
     one, whose hits all lie on the sensor (checked when it is read), so
     every hit must be traced.
     """

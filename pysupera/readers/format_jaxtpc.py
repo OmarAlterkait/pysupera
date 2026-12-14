@@ -649,14 +649,14 @@ class JaxtpcHDF5Reader(EventReaderBase):
 
         # Open all three files for the lifetime of the reader.
         with h5py.File(inst_path, 'r') as _f:
-            from .format3 import is_format3
-            self._format3 = is_format3(_f)
-            if hit_reference_tick is None and self._format3:
+            from .format4 import is_format4
+            self._format4 = is_format4(_f)
+            if hit_reference_tick is None and self._format4:
                 # the window opens pre_window_us before Geant4 t = 0
                 _a = _f['config'].attrs
                 self._hit_reference_tick = float(_a['pre_window_us']) / float(_a['time_step_us'])
-        if self._format3:
-            from .format3 import TruthFile, HitsFile
+        if self._format4:
+            from .format4 import TruthFile, HitsFile
             # edepsim_path names the mctruth file, seg_path the step file
             self._edepsim_file = TruthFile(edepsim_path, seg_path)
             self._seg_file     = None
@@ -682,7 +682,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         #: EDepSim event index -> JAXTPC entry group; None: format-1 files,
         #: whose event_NNN is the EDepSim event index itself.
         self._entries = self._map_entries()
-        if self._format3:
+        if self._format4:
             self._inst_file.event_of = {
                 k: i for i, k in enumerate(self._entries) if k is not None}
         #: The JAXTPC entry (index into the entry_NNNNNN groups) of the
@@ -969,7 +969,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         production (matched against this EDepSim file's ``/dprod/events``),
         and always ``source_index`` (into ``config/source_files``) and
         ``source_event_idx`` (matched by file name: the EDepSim file's, or in
-        format 3 the step file's).  Returns a list, one
+        format 4 the step file's).  Returns a list, one
         entry name (or None if absent) per EDepSim event; None for a
         format-1 file.
         """
@@ -1011,7 +1011,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
                 f"{self._inst_path}: its inputs share a file name "
                 f"({', '.join(srcs)}), so its entries cannot be paired with "
                 f"{self._edepsim_path} by name")
-        me = os.path.basename(self._seg_path if getattr(self, '_format3', False)
+        me = os.path.basename(self._seg_path if getattr(self, '_format4', False)
                               else self._edepsim_path)
         return [by_src.get((me, i)) for i in range(self._n_events)]
 
@@ -1167,7 +1167,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         the deposit-mode visibility pass applies.  Steps outside every
         volume were never simulated by JAXTPC and count as unseen.
 
-        Format 3 also says it per step: a step counts only if its own charge
+        Format 4 also says it per step: a step counts only if its own charge
         reached a readout plane inside the readout window
         (``step_deposit/in_window``).  A group can leave hits while one of
         its steps -- the earliest, say -- arrived after the window closed;
@@ -1183,7 +1183,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
                 continue
             g = vg[key][:len(idx)]
             seen[idx[np.isin(g, np.unique(np.concatenate(active)))]] = True
-        if self._format3:
+        if self._format4:
             in_window = np.zeros(len(steps), dtype=bool)
             for (rows, _g), dep in zip(self._inst_file.volumes(event_key),
                                        self._inst_file.deposit_fields(event_key)):
@@ -1526,8 +1526,8 @@ class JaxtpcHDF5Reader(EventReaderBase):
             hits['index'] = np.arange(len(hits['group']), dtype=np.int64) + csr_off
             csr_off += len(hits['group'])
             sensor = self._sensor_pixels(event_key, v)
-            if self._format3:
-                # Format 3 stores entries on exactly the sensor's cells, so
+            if self._format4:
+                # Format 4 stores entries on exactly the sensor's cells, so
                 # every entry is on the sensor: checked, and no on_sensor is
                 # recorded.
                 _px.check_cells_match(
@@ -1663,7 +1663,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         ``charge`` (N,), and ``n_actual`` (int).  Volumes with no segments
         return ``{'n_actual': 0}``.
         """
-        if self._format3:
+        if self._format4:
             steps = self._edepsim_file.step_columns(self._inst_file.event_of[event_key])
             out = []
             for (rows, g), dep in zip(self._inst_file.volumes(event_key),
@@ -1895,12 +1895,12 @@ class JaxtpcHDF5Reader(EventReaderBase):
         """
         from ..nominal import drift_geometry_from_config
         cfg = self._inst_file.get('config')
-        if not self._format3 or cfg is None or 'volume_ranges' not in cfg:
-            # Only format 3 states the whole geometry (and has the per-step
+        if not self._format4 or cfg is None or 'volume_ranges' not in cfg:
+            # Only format 4 states the whole geometry (and has the per-step
             # charge and window bits the drift offset is measured from).
             import warnings
             warnings.warn(
-                f"{self._inst_path} is not a format 3 JAXTPC file: the "
+                f"{self._inst_path} is not a format 4 JAXTPC file: the "
                 f"nominal-frame endpoints are left NaN (status 3)",
                 RuntimeWarning, stacklevel=2)
             return None
@@ -1913,7 +1913,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
 
     def _offset_wanted(self):
         """Whether this event's hits should be used to measure the drift offset."""
-        return (self._drift_geom is not None and self._format3
+        return (self._drift_geom is not None and self._format4
                 and self._drift_offset is None)
 
     def _measure_drift_offset(self, event_key, offset_input):

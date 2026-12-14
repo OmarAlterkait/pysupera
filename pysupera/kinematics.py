@@ -18,7 +18,7 @@ instance unless the instance holds other non-LE fragments.  Below,
   (:func:`step_particles`), so a step follows its deposit through
   defragmentation, absorption and shower merging, as the points do.
 * Only *counted* steps are used: with JAXTPC, those the readout saw -- the
-  step's group left hits and, in format 3, the step's own charge reached a
+  step's group left hits and, in format 4, the step's own charge reached a
   readout plane inside the readout window (``step_deposit/in_window``), so a
   step whose charge arrived after the window closed is not a first or last
   point although its group is in the image

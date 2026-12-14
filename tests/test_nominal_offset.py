@@ -1,6 +1,6 @@
 """
-The drift offset of the nominal frame (pysupera.nominal), and the format 3
-first/last-step rules, on synthetic data and on the f3_10k pixel batch.
+The drift offset of the nominal frame (pysupera.nominal), and the format 4
+first/last-step rules, on synthetic data and on the doraemon pixel batch.
 """
 import os
 from pathlib import Path
@@ -88,24 +88,26 @@ def test_a_transverse_bias_is_refused():
 
 
 # ---------------------------------------------------------------------------
-# On the f3_10k pixel batch (format 3), when it is present
+# On the doraemon pixel batch (format 4), when it is present
 # ---------------------------------------------------------------------------
 
-_F3 = Path(os.environ.get("PYSUPERA_F3_DIR",
-                          Path(__file__).resolve().parents[2] / "sdf_data_07"))
-_F3_FILES = dict(
-    mctruth=_F3 / "edepsim/edepsim_j000000-000000_mctruth.h5",
-    step=_F3 / "edepsim/edepsim_j000000-000000_step.h5",
-    hits=_F3 / "jaxtpc_pixel/hits/sim_pixel_hits_jaxtpc_pixel_j000000-000004.h5",
-    sensor=_F3 / "jaxtpc_pixel/sensor/sim_pixel_sensor_jaxtpc_pixel_j000000-000004.h5",
-    step_deposit=_F3 / "jaxtpc_pixel/step_deposit/"
-                       "sim_pixel_step_deposit_jaxtpc_pixel_j000000-000004.h5")
-f3 = pytest.mark.skipif(not all(p.exists() for p in _F3_FILES.values()),
-                        reason="no f3_10k pixel batch (set PYSUPERA_F3_DIR)")
+_F4 = Path(os.environ.get("PYSUPERA_F4_DIR",
+                          Path(__file__).resolve().parents[2] / "f4_data"))
+_F4_TASK = _F4 / "jaxtpc_pixel/j000000/jaxtpc_pixel_j000000-000004"
+_F4_FILES = dict(
+    mctruth=_F4 / "edepsim/j000000/edepsim_j000000-000000_mctruth.h5",
+    step=_F4 / "edepsim/j000000/edepsim_j000000-000000_step.h5",
+    hits=_F4_TASK / "hits/sim_pixel_hits_jaxtpc_pixel_j000000-000004.h5",
+    sensor=_F4_TASK / "sensor/sim_pixel_sensor_jaxtpc_pixel_j000000-000004.h5",
+    step_deposit=_F4_TASK / "step_deposit/"
+                            "sim_pixel_step_deposit_jaxtpc_pixel_j000000-000004.h5",
+    corr=_F4_TASK / "corr/sim_pixel_corr_jaxtpc_pixel_j000000-000004.h5")
+f4 = pytest.mark.skipif(not all(p.exists() for p in _F4_FILES.values()),
+                        reason="no doraemon pixel batch (set PYSUPERA_F4_DIR)")
 
 
 @pytest.fixture(scope="module")
-def f3_reader():
+def f4_reader():
     pytest.importorskip("hdf5plugin")
     import pysupera.data as _data
     from pysupera.config import build_reader, load_cfg
@@ -114,12 +116,12 @@ def f3_reader():
     # particles
     saved = _data._DEFAULT_VOXEL_SIZE, _data._DEFAULT_MIN_PC_SIZE
     cfg = load_cfg(["reader=jaxtpc_pixel",
-                    f"io.input_path={_F3_FILES['mctruth']}",
+                    f"io.input_path={_F4_FILES['mctruth']}",
                     "io.output_path=unused.h5",
-                    f"reader.jaxtpc_seg_path={_F3_FILES['step']}",
-                    f"reader.jaxtpc_inst_path={_F3_FILES['hits']}",
-                    f"reader.jaxtpc_sensor_path={_F3_FILES['sensor']}",
-                    f"reader.jaxtpc_step_deposit_path={_F3_FILES['step_deposit']}"])
+                    f"reader.jaxtpc_seg_path={_F4_FILES['step']}",
+                    f"reader.jaxtpc_inst_path={_F4_FILES['hits']}",
+                    f"reader.jaxtpc_sensor_path={_F4_FILES['sensor']}",
+                    f"reader.jaxtpc_step_deposit_path={_F4_FILES['step_deposit']}"])
     try:
         r = build_reader(cfg)
         try:
@@ -131,22 +133,22 @@ def f3_reader():
         _data._DEFAULT_VOXEL_SIZE, _data._DEFAULT_MIN_PC_SIZE = saved
 
 
-@f3
-def test_f3_the_drift_offset_is_measured_on_the_first_event(f3_reader):
-    m = f3_reader.drift_offset
+@f4
+def test_f4_the_drift_offset_is_measured_on_the_first_event(f4_reader):
+    m = f4_reader.drift_offset
     assert m is not None and m["event"] == "entry_000000"
     # 0.571 tick at 0.8 mm per tick: half a tick of index convention plus the
     # response shape; y and z unbiased
     assert m["x_offset_mm"] == pytest.approx(0.459, abs=0.01)
     assert abs(m["y_bias_mm"]) < 0.01 and abs(m["z_bias_mm"]) < 0.01
-    assert f3_reader.drift_geometry.x_offset_mm == m["x_offset_mm"]
+    assert f4_reader.drift_geometry.x_offset_mm == m["x_offset_mm"]
 
 
-@f3
-def test_f3_a_counted_step_had_its_own_charge_in_the_window(f3_reader):
-    st = f3_reader.last_steps
+@f4
+def test_f4_a_counted_step_had_its_own_charge_in_the_window(f4_reader):
+    st = f4_reader.last_steps
     counted = np.asarray(st["counted"], bool)
-    inst = f3_reader._inst_file
+    inst = f4_reader._inst_file
     key = "entry_000000"
     in_window = np.zeros(len(counted), bool)
     for (rows, _g), dep in zip(inst.volumes(key), inst.deposit_fields(key)):
