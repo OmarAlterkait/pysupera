@@ -13,10 +13,9 @@ particles, steps and hits out of the files a model reads:
                 and ``steps/step_row`` (the step-file row of each step)
   step_deposit  per volume the step-file rows inside it (ascending), their
                 charge, photons, ``group`` (the simulation's groups,
-                1..n_groups per volume), ``in_window`` (bit p: the charge
-                reached plane p inside the readout window) and
-                ``drift_shift`` (mm: where the simulator's drift put the
-                charge minus where the nominal drift would)
+                1..n_groups per volume) and ``drift_shift`` (mm: where the
+                simulator's drift put the charge minus where the nominal
+                drift would)
   hits          per plane the cells of each group, groups numbered per plane
                 (block j is the plane's group j)
   corr          per plane ``group``: the volume group of each hits block
@@ -66,15 +65,13 @@ def volume_groups(g):
     return rows, group
 
 
-def volume_drift(g, n):
-    """(in_window, drift_shift) of the *n* rows of one step_deposit volume
-    group: uint8 window bits, (n, 3) float32 mm."""
-    inw = g['in_window'][()].astype(np.uint8)
+def volume_drift_shift(g, n):
+    """``drift_shift`` (n, 3) float32 mm of the *n* rows of one step_deposit
+    volume group."""
     shift = g['drift_shift'][()].astype(np.float32)
-    if inw.shape != (n,) or shift.shape != (n, 3):
-        raise ValueError(f"{g.name}: in_window {inw.shape} and drift_shift {shift.shape} "
-                         f"for {n} rows")
-    return inw, shift
+    if shift.shape != (n, 3):
+        raise ValueError(f"{g.name}: drift_shift {shift.shape} for {n} rows")
+    return shift
 
 
 def corr_path(step_deposit_path):
@@ -261,7 +258,7 @@ class HitsFile:
 
     def volumes(self, key):
         """Per volume (rows of the event's steps in Geant4 order, ascending;
-        group id, in_window and drift_shift of those rows)."""
+        group id and drift_shift of those rows)."""
         i = self.event_of[key]
         n_steps = len(self._truth.step_columns(i))
         g4 = self._truth.geant4_rows(i)
@@ -269,12 +266,12 @@ class HitsFile:
         out = []
         for v in range(int(e.attrs['n_volumes'])):
             rows, g = volume_groups(e[f'volume_{v}'])
-            inw, shift = volume_drift(e[f'volume_{v}'], len(rows))
+            shift = volume_drift_shift(e[f'volume_{v}'], len(rows))
             if len(rows) and (rows.min() < 0 or rows.max() >= n_steps):
                 raise ValueError(f"{key}/volume_{v}: step rows outside the step file")
             rows = g4[rows]
             o = np.argsort(rows, kind='stable')
-            out.append((rows[o], g[o], inw[o], shift[o]))
+            out.append((rows[o], g[o], shift[o]))
         return out
 
     def _materialise(self, key):
@@ -293,7 +290,7 @@ class HitsFile:
         pixel = self._hits['config'].attrs['readout_type'] in ('pixel', b'pixel')
         ev = self._mem.create_group(key)
         track = self._truth.step_columns(self.event_of[key])['track_id']
-        for v, (rows, g, inw, shift) in enumerate(self.volumes(key)):
+        for v, (rows, g, shift) in enumerate(self.volumes(key)):
             name = f'volume_{v}'
             vg = ev.create_group(name)
             vg.attrs['n_actual'] = len(rows)
@@ -302,7 +299,6 @@ class HitsFile:
             g2t[g] = track[rows]
             vg['group_to_track'] = g2t
             vg['deposit_to_group'] = g
-            vg['in_window'] = inw
             vg['drift_shift'] = shift
             if name not in src:
                 continue

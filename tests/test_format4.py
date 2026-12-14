@@ -167,7 +167,6 @@ def test_materialise_maps_plane_local_hits(tmp_path):
         v = e.create_group('volume_0')
         v['step_index'] = np.diff(frow[o], prepend=0).astype('u4')
         v['group'] = grp.astype('u2')
-        v['in_window'] = np.array([1, 0, 1, 1, 1, 1], 'u1')[o]
         v['drift_shift'] = (np.arange(18, dtype='f4').reshape(6, 3))[o]
         v.attrs['n_groups'] = 2
     with h5py.File(hp, 'w') as f:
@@ -178,14 +177,12 @@ def test_materialise_maps_plane_local_hits(tmp_path):
         f['entry_000000/volume_0/U/group'] = np.array([1, 2], 'u2')
     hf = HitsFile(hp, sd, tf)
     hf.event_of = {'entry_000000': 0}
-    (rows, g, inw, shift), = hf.volumes('entry_000000')
+    (rows, g, shift), = hf.volumes('entry_000000')
     assert rows.tolist() == g4.tolist()                      # Geant4 order
     assert g.tolist() == [2, 2, 2, 1, 1, 1]
-    # per-row columns follow the rows into Geant4 order
-    assert inw.tolist() == [1, 0, 1, 1, 1, 1]
+    # the drift shift follows the rows into Geant4 order
     assert shift.tolist() == np.arange(18).reshape(6, 3).tolist()
     vg = hf['entry_000000']['volume_0']
-    assert vg['in_window'][()].tolist() == inw.tolist()
     assert np.array_equal(vg['drift_shift'][()], shift)
     assert vg['group_to_track'][()].tolist() == [0, 2, 0]    # group 1: track 2, group 2: track 0
     assert vg['U']['group_ids'][()].tolist() == [1, 2]

@@ -1025,9 +1025,8 @@ deposits the group collected ([`pysupera.kinematics`](pysupera/kinematics.py);
   where the truth cloud puts it. So steps follow their deposits through
   defragmentation, absorption and shower merging, as the points do.
 - Only *counted* steps are used — the root attribute `kinematics_steps`:
-  `visible` with JAXTPC (the step's group left an entry on a readout plane
-  and, format 4, the step's own charge reached a plane inside the readout
-  window: `in_window`), `all` with plain EDepSim — and of those only the steps of a Geant4 particle
+  `visible` with JAXTPC (the step's group left an entry on a readout plane),
+  `all` with plain EDepSim — and of those only the steps of a Geant4 particle
   that has a non-LE member in the instance. A blob absorbed from an
   unrelated particle is part of the picture but not of the trajectory, and
   can be later than all of it. A photon's conversion pair counts as non-LE
