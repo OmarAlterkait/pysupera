@@ -306,7 +306,7 @@ def _check_ranges(offsets, pos, frag_groups, inst_groups, is_le,
 
 def build_layout(particles, frag_groups, inst_groups, vertices=None,
                  keep=(), kinematics=None, inst_kinematics=None,
-                 frag_kinematics=None, drift_geometry=None):
+                 frag_kinematics=None, drift_geometry=None, step_drift=None):
     """
     Decide storage order, row selection and group ranges for one event.
 
@@ -351,6 +351,11 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
         ``last_pos_nominal``, ``vertex_nominal`` and their volume / status)
         are made with, from each endpoint's own 4-vector.  None (no readout:
         not a JAXTPC input) leaves them NaN with status ``no geometry``.
+    step_drift : pysupera.nominal.StepDrift or None
+        The event's steps with the drift shift JAXTPC applied to each: a
+        point takes the shift of the step nearest to it.  None, as
+        ``drift_geometry``, leaves the columns NaN with status ``no
+        geometry``.
 
     Returns
     -------
@@ -674,7 +679,7 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
             dtype=np.int32, count=len(v))
 
     from .nominal import add_nominal_columns
-    add_nominal_columns(columns, interactions, drift_geometry)
+    add_nominal_columns(columns, interactions, drift_geometry, step_drift)
 
     return EventLayout(order, rows, pc_offsets, columns, int(pc_offsets[-1]),
                        interactions, row_of=row_index)
