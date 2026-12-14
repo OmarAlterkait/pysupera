@@ -864,15 +864,13 @@ often — "the non-LE voxels of instance X" — which is a plain slice rather th
 a mask over the instance's points.
 
 The interaction a point sorts under is its **group's**: that of the instance
-(or, for an unwritten instance, the fragment) representative owning it. The
-two differ only when a proximity merge — `AbsorbLEScatter` or
-`CombineLEScatters` — takes a particle from one interaction into a
-representative from another. The absorber is then the representative: the
-points become its fragment's, instance's and interaction's, stored in one
-block, while the absorbed particle keeps its own identity — its row sits with,
-and carries, its original interaction. So the particle rows are ordered by
-their own interaction, and an interaction's `part_*` and `pc_*` ranges are
-each contiguous.
+(or, for an unwritten instance, the fragment) representative owning it. No
+merge crosses interactions — the proximity merges (`AbsorbLEScatter`,
+`CombineLEScatters`) pair only partitions of one interaction, and the others
+follow parent links — so that is also the interaction of the particle that
+deposited the point; `build_layout` raises `LayoutError` if it is not. The
+particle rows are ordered by their own interaction, and an interaction's
+`part_*` and `pc_*` ranges are each contiguous.
 
 Every range is checked when it is written: each must hold exactly its members'
 own points, or `build_layout` raises `LayoutError`. `pysupera.io_v3.check_ranges`
@@ -2361,7 +2359,7 @@ Only the touching subset proceeds to `post_filter`, and only the final `merge_pa
 
 **Motivation:** `AbsorbLEScatter` makes pairwise decisions.  Without pre-consolidation, a chain *Shower A – LEScatter B – LEScatter C* may not correctly absorb B and C into A if A and C are not directly touching.
 
-**Candidate filter:** All pairs of distinct `kLEScatter` partition representatives.
+**Candidate filter:** All pairs of distinct `kLEScatter` partition representatives of the same interaction.
 
 **Representative:** The pieces that touch, directly or through others, become
 one partition, and its representative is chosen once for the whole group: the
@@ -2392,17 +2390,16 @@ showers, which is what showed that the genealogy, not the size, has to decide.
 
 **Purpose:** Absorb each `kLEScatter` partition into at most one touching non-`kLEScatter` neighbour.
 
-**Candidate filter:** All pairs between `kLEScatter` representatives and non-`kLEScatter` representatives.
+**Candidate filter:** All pairs between `kLEScatter` representatives and non-`kLEScatter` representatives of the same interaction. An event overlays many interactions, so a piece can lie within D of another interaction's particle, whether the two happened at the same time or a millisecond apart. It is not part of that particle, so it is never merged there: with nothing of its own interaction touching, it stays its own LE fragment.
 
 **Post-filter:** One merge per `kLEScatter`. When an LE partition touches several non-LE partitions, it goes to the first of these that leaves one:
 
 1. **Nearest ancestor** — the partition holding its parent, else its grandparent, and so on up the chain. A low-energy piece goes where it came from: a delta ray to its track, not to a shower crossing it.
 2. **Nearest relative** — the partition holding the particle it shares the nearest common ancestor with: fewest steps up, then fewest down (a sibling's shower before a cousin's). Ancestors come first, so a piece never goes to its own descendant over its parent.
-3. **Its own interaction** — a partition of the same interaction. Merging across interactions is allowed, but only when nothing of its own touches.
-4. **Most contact** — the most LE points within D of the partner.
-5. **Closest point.**
-6. **Earliest creation** — the Geant4 start time of the partner's representative.
-7. **Smallest id** — only for an exact time tie: particles made in one Geant4 step, or primaries of one vertex.
+3. **Most contact** — the most LE points within D of the partner.
+4. **Closest point.**
+5. **Earliest creation** — the Geant4 start time of the partner's representative.
+6. **Smallest id** — only for an exact time tie: particles made in one Geant4 step, or primaries of one vertex.
 
 The genealogy is that of the LE partition's representative (see [`CombineLEScatters`](#combinelescatters)). Every key is a property of the event, so the result does not depend on the order particles or candidates are listed in. Until November 2026 a piece whose parent's partition did not touch took the first pair of a set of list positions: any change elsewhere in the event, even a particle with no points changing type, reordered it. On 20 pixel events that was 38% of the LE pieces touching more than one partition, and 19% with EDepSim deposits; 87–88% of those had a grandparent or a more distant ancestor among the partners.
 

@@ -19,9 +19,12 @@ and is absorbed as a whole.
 
 Algorithm
 ---------
-Proximity graph is built over ``kLEScatter`` particles only.  Connected
-components (found iteratively by the partition-level incremental engine)
-define the merged groups.
+Proximity graph is built over ``kLEScatter`` particles only, and only
+between pieces of the same interaction: an event overlays many interactions,
+and LE pieces of two of them that happen to lie within D are not one object
+(see :class:`~pysupera.conditions.absorb_le_scatter.AbsorbLEScatter`).
+Connected components (found iteratively by the partition-level incremental
+engine) define the merged groups.
 
 Representative selection
 ------------------------
@@ -46,7 +49,7 @@ from typing import Dict, List, Tuple, TYPE_CHECKING
 
 import numpy as np
 
-from .base import PartitionConditionBase
+from .base import PartitionConditionBase, interaction_of as _interaction
 from ..utils import SemanticType
 
 if TYPE_CHECKING:
@@ -84,8 +87,8 @@ class CombineLEScatters(PartitionConditionBase):
     ``AbsorbLEScatter`` so that transitive LEScatter chains are collapsed
     into a single particle prior to shower absorption.
 
-    Only ``kLEScatter`` × ``kLEScatter`` pairs are considered; all other
-    semantic types are ignored.
+    Only ``kLEScatter`` × ``kLEScatter`` pairs of the same interaction are
+    considered; all other semantic types are ignored.
 
     Pipeline
     --------
@@ -177,6 +180,7 @@ class CombineLEScatters(PartitionConditionBase):
             (le[i].id, le[j].id)
             for i in range(len(le))
             for j in range(i + 1, len(le))
+            if _interaction(le[i]) == _interaction(le[j])
         ]
         partitioner.diagnostics.record_candidates(
             f"{self.name}: Stage 1 Candidate Building", candidates
@@ -189,7 +193,7 @@ class CombineLEScatters(PartitionConditionBase):
             rep_lookup: Dict[int, 'Particle']) -> List[Tuple[int, int]]:
         """
         Return the touching pairs among the current unique ``kLEScatter``
-        representatives.
+        representatives of the same interaction.
 
         Called on every convergence pass so that newly consolidated
         representatives (with grown point clouds) are re-evaluated for
@@ -255,7 +259,8 @@ class CombineLEScatters(PartitionConditionBase):
         from scipy.spatial import KDTree
         pt_pairs = KDTree(pts).query_pairs(r=D, output_type='ndarray')
 
-        # Map point-pairs → rep-pairs, drop same-rep and deduplicate.
+        # Map point-pairs → rep-pairs, drop same-rep pairs and pairs across
+        # interactions, and deduplicate.
         if len(pt_pairs) == 0:
             partitioner.diagnostics.record_candidates(
                 f"{self.name}: Rep Candidate Building", []
@@ -264,7 +269,8 @@ class CombineLEScatters(PartitionConditionBase):
 
         ri = rep_tags[pt_pairs[:, 0]]
         rj = rep_tags[pt_pairs[:, 1]]
-        mask = ri != rj
+        inter = np.array([_interaction(r) for r in unique_le])
+        mask = (ri != rj) & (inter[ri] == inter[rj])
         if not mask.any():
             partitioner.diagnostics.record_candidates(
                 f"{self.name}: Rep Candidate Building", []

@@ -3,7 +3,7 @@ from typing import Dict, List, Tuple, TYPE_CHECKING
 
 import numpy as np
 
-from .base import PartitionConditionBase
+from .base import PartitionConditionBase, interaction_of as _interaction
 from ..diagnostics import MergeOutcome
 from ..utils import SemanticType
 
@@ -20,6 +20,14 @@ class AbsorbLEScatter(PartitionConditionBase):
     (``sem_type == SemanticType.kLEScatter``) that are spatially adjacent to
     any other semantic class.  Each ``kLEScatter`` particle is allowed to
     merge with at most one partner to avoid over-clustering.
+
+    Only a partner of the piece's own interaction is considered.  An event
+    overlays many interactions; a piece that happens to lie within D of
+    another interaction's particle -- whether the two happened at the same
+    time or a millisecond apart -- is not part of it, and merging it there
+    would give its points that interaction, instance and fragment.
+    Every condition keeps a partition within one interaction, so the
+    representative's interaction is that of all its members.
 
     Run :class:`CombineLEScatters` **before** this condition so that
     transitively connected LEScatter chains are consolidated into one particle
@@ -45,7 +53,8 @@ class AbsorbLEScatter(PartitionConditionBase):
 
     def get_candidates(self, partitioner: 'ParticlePartitioner') -> List[Tuple[int, int]]:
         """
-        Build all pairs between ``kLEScatter`` particles and non-``kLEScatter`` particles.
+        Build all pairs between ``kLEScatter`` particles and non-``kLEScatter`` particles
+        of the same interaction.
 
         Partitions the full particle list into two sub-lists in O(n), then
         returns their Cartesian product in O(n_kLEScatter × n_other), avoiding
@@ -77,7 +86,7 @@ class AbsorbLEScatter(PartitionConditionBase):
 
         Groups *touching_pairs* by their ``kLEScatter`` member and keeps one
         touching non-``kLEScatter`` neighbour for each group: the one holding
-        its nearest ancestor, else its nearest relative, else by interaction,
+        its nearest ancestor, else its nearest relative, else by
         contact, distance and creation time (see
         :meth:`_select_one_merge_per_sem5`).
         Surplus candidates are discarded; when diagnostics are enabled each
@@ -105,7 +114,7 @@ class AbsorbLEScatter(PartitionConditionBase):
             rep_lookup: Dict[int, 'Particle']) -> List[Tuple[int, int]]:
         """
         Return directed pairs pairing each ``kLEScatter`` representative with
-        every non-``kLEScatter`` representative.
+        every touching non-``kLEScatter`` representative of its interaction.
 
         Pair ordering: ``(le_scatter_rep_id, other_rep_id)`` — the
         ``kLEScatter`` partition merges INTO the non-``kLEScatter`` partition,
@@ -167,11 +176,17 @@ class AbsorbLEScatter(PartitionConditionBase):
             return []
 
         from scipy.spatial import cKDTree
-        # Every (LE point, other point) pair within D, as two index arrays.
+        # Every (LE point, other point) pair within D, as two index arrays,
+        # kept only where both reps are of one interaction.
         m = cKDTree(le_pts).sparse_distance_matrix(
             cKDTree(ot_pts), D, output_type="ndarray")
         pi = m["i"].astype(np.int64)
         pj = m["j"].astype(np.int64)
+        dist = np.asarray(m["v"])
+        le_int = np.array([_interaction(r) for r in le_reps])
+        ot_int = np.array([_interaction(r) for r in other_reps])
+        same = le_int[le_tags[pi]] == ot_int[ot_tags[pj]]
+        pi, pj, dist = pi[same], pj[same], dist[same]
 
         # Map to rep pairs, and keep per pair what the selection may need:
         # how many LE points lie within D of the other rep (its contact),
@@ -184,7 +199,7 @@ class AbsorbLEScatter(PartitionConditionBase):
             )
             return []
         order = np.argsort(rk, kind="stable")
-        rk, pi, dist = rk[order], pi[order], np.asarray(m["v"])[order]
+        rk, pi, dist = rk[order], pi[order], dist[order]
         start = np.flatnonzero(np.r_[True, rk[1:] != rk[:-1]])
         pairs = rk[start]
         dmin = np.minimum.reduceat(dist, start)
@@ -234,6 +249,7 @@ class AbsorbLEScatter(PartitionConditionBase):
             (sem5_p.id, other_p.id)
             for sem5_p in sem5_particles
             for other_p in other_particles
+            if _interaction(sem5_p) == _interaction(other_p)
         ]
 
     def _select_one_merge_per_sem5(self,
@@ -251,12 +267,14 @@ class AbsorbLEScatter(PartitionConditionBase):
            came from, so a delta ray goes to its track;
         2. the partition holding its nearest relative, by the steps up to a
            common ancestor and then down from it;
-        3. a partition of its own interaction;
-        4. the most contact: LE points within D of the partner;
-        5. the closest point;
-        6. the earliest creation time of the partner's representative;
-        7. the smallest representative id (an exact time tie: products of
+        3. the most contact: LE points within D of the partner;
+        4. the closest point;
+        5. the earliest creation time of the partner's representative;
+        6. the smallest representative id (an exact time tie: products of
            one Geant4 step, or primaries of one vertex).
+
+        Every partner is of the piece's own interaction (the candidates
+        are), so the interaction is not a key.
 
         Every key is a property of the event -- genealogy, geometry, Geant4
         truth, the reader's ids -- so the choice does not depend on the
@@ -373,15 +391,12 @@ class AbsorbLEScatter(PartitionConditionBase):
                 if kin:
                     break
 
-        own = reps.get(le_id) or lookup.get(le_id)
-        own_int = getattr(own, "_interaction_id", None)
         keys = {}
         for q in partners:
             rq = reps.get(q) or lookup.get(q)
             n, d = contact.get((le_id, q), (0, np.inf))
             t = getattr(rq, "creation_time", np.nan)
             keys[q] = (kin.get(q, (2, 0, 0)),
-                       0 if getattr(rq, "_interaction_id", None) == own_int else 1,
                        -n, d,
                        t if t == t else np.inf,
                        q)

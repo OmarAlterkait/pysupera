@@ -398,41 +398,23 @@ class TestRangesHoldOnlyOwnRows:
         c = lay.columns
         assert (c["frag_pc_start"][k], c["frag_pc_end"][k]) == (0, 5)
 
-    def test_a_cross_interaction_absorption_is_stored_with_the_absorber(self):
+    def test_a_group_of_two_interactions_is_refused(self):
         """
-        AbsorbLEScatter can take an LE particle from interaction 0 into a
-        track from interaction 1.  The absorber is the representative: the
-        points become its fragment's, instance's and interaction's, stored
-        in one block.  The absorbed particle keeps its own identity -- its
-        row stays with interaction 0 and carries interaction 0.
+        A fragment holding particles of two interactions would give one
+        interaction's points to the other in every target read through the
+        group.  No merge makes one (AbsorbLEScatter and CombineLEScatters
+        pair only partitions of one interaction), so the layout refuses it.
         """
-        from pysupera.io_v3 import check_ranges
+        from pysupera.layout import LayoutError
         b = make_particle(1, PT_TRACK, n_pts=3, interaction_id=1)
         a = self.le(make_particle(2, PT_TRACK, n_pts=2, interaction_id=0))
         c = make_particle(3, PT_TRACK, n_pts=4, interaction_id=0,
-                          parent_id=2, ancestor_id=2)   # keeps a's row stored
+                          parent_id=2, ancestor_id=2)
         b.member_ids, c.member_ids = [1, 2], [3]
         frags = snapshot_groups([b, c])
         insts = snapshot_groups([b, c])
-        lay = build_layout([b, a, c], frags, insts)
-        col, row = lay.columns, lay.row_of
-        rb = row[1]
-        # a's points are b's: inside b's fragment, and -- b's fragment being
-        # a track -- on the non-LE side of b's instance
-        assert col["frag_pc_end"][rb] - col["frag_pc_start"][rb] == 5
-        assert col["inst_pc_le_start"][rb] - col["inst_pc_start"][rb] == 5
-        assert col["inst_pc_end"][rb] == col["inst_pc_le_start"][rb]
-        # the absorbed particle's row keeps interaction 0, beside c's
-        assert 2 in row
-        inter = lay.interactions
-        k0 = int(np.flatnonzero(inter["vertex_id"] == 0)[0])
-        k1 = int(np.flatnonzero(inter["vertex_id"] == 1)[0])
-        assert col["interaction_id"][row[2]] == k0
-        assert inter["part_start"][k0] <= row[2] < inter["part_end"][k0]
-        assert inter["part_start"][k0] <= row[3] < inter["part_end"][k0]
-        # and the points count toward interaction 1: 3 of b's and 2 of a's
-        assert inter["pc_end"][k1] - inter["pc_start"][k1] == 5
-        assert inter["pc_end"][k0] - inter["pc_start"][k0] == 4
+        with pytest.raises(LayoutError, match="another interaction"):
+            build_layout([b, a, c], frags, insts)
 
     def test_a_group_whose_members_sort_apart_is_refused(self):
         """

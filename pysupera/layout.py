@@ -370,17 +370,26 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
     # LE is decided per fragment, so a fragment stays one run.
     is_le = fragment_le(particles, frag_groups)
 
-    # Points belong to the interaction of the group that owns them, not of
-    # the particle that deposited them.  The two differ only when a
-    # proximity merge (AbsorbLEScatter, CombineLEScatters) took a particle
-    # from one interaction into a representative from another: its points
-    # are then the representative's, and are stored with them.  The
-    # particle itself keeps its own interaction -- see the row order below.
+    # Points belong to the interaction of the group that owns them.  No
+    # merge crosses interactions -- the proximity merges (AbsorbLEScatter,
+    # CombineLEScatters) pair only partitions of one interaction, the others
+    # follow parent links -- so that is the interaction of the particle that
+    # deposited them.  A group that holds two interactions would give one
+    # interaction's points to the other in every target read through the
+    # group, so it is an error.
     def group_interaction(pid):
         rep = inst_of[pid] if pid in inst_of else frag_of.get(pid, pid)
         return int(by_id[rep if rep in by_id else pid]._interaction_id)
 
     point_inter = {int(p.id): group_interaction(int(p.id)) for p in particles}
+    mixed = [pid for pid, i in point_inter.items()
+             if i != int(by_id[pid]._interaction_id)]
+    if mixed:
+        raise LayoutError(
+            f"{len(mixed)} particle(s) sit in a fragment or instance of "
+            f"another interaction, e.g. particle {mixed[0]} (interaction "
+            f"{int(by_id[mixed[0]]._interaction_id)}) in a group of "
+            f"interaction {point_inter[mixed[0]]}.")
 
     def sort_key(p):
         pid = int(p.id)
@@ -428,10 +437,9 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
     # primary has no row would otherwise be self-parented.
     top = {}
     keep |= {_chain_top(i, by_id, top) for i in keep - ancestry}
-    # Rows go by each particle's *own* interaction, so an interaction's rows
-    # stay contiguous (part_start/part_end) even when some of its particles'
-    # points were absorbed into another interaction's group.  Within an
-    # interaction, point order.
+    # Rows go by each particle's own interaction, so an interaction's rows
+    # are contiguous (part_start/part_end).  Within an interaction, point
+    # order.
     rows = sorted((pos[i] for i in keep),
                   key=lambda k: (int(order[k]._interaction_id), k))
     row_ids = [int(order[k].id) for k in rows]

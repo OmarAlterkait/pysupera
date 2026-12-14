@@ -328,7 +328,7 @@ class TestAbsorbLEScatterChoice:
         prt = self.absorb(top, parent, le, sibling, cousin, stranger)
         assert prt.get_representative(3).id == 4
 
-    def test_own_interaction_before_geometry(self):
+    def test_own_interaction_over_a_closer_partner_of_another(self):
         le   = make_particle(1, PT_IONIZATION, pdg=11, interaction_id=0, pc=cloud([(0, 0, 0)]))
         same = make_particle(2, PT_PRIMARY, pdg=11, interaction_id=0, pc=cloud([(0.5, 0, 0)]))
         near = make_particle(3, PT_PRIMARY, pdg=11, interaction_id=1, pc=cloud([(0, 0.3, 0)]))
@@ -360,6 +360,79 @@ class TestAbsorbLEScatterChoice:
         assert scene(5.0, 2.0) == 3
         assert scene(2.0, 5.0) == 2
         assert scene(2.0, 2.0) == 2
+
+
+class TestNoMergeAcrossInteractions:
+    """
+    An event overlays many interactions; a piece of one that lies within D
+    of another's particle is not part of it.  Neither LE condition merges
+    across interactions, so every partition holds one interaction.
+    """
+
+    @staticmethod
+    def interactions(prt):
+        reps = {}
+        for p in prt.particles:
+            reps.setdefault(prt.get_representative(p.id).id, set()).add(
+                int(p._interaction_id))
+        return reps
+
+    def test_le_touching_only_another_interaction_stays_alone(self):
+        track = make_particle(1, PT_TRACK, pdg=13, interaction_id=0,
+                              pc=cloud([(x, 0, 0) for x in range(5)]))
+        le    = make_particle(2, PT_IONIZATION, pdg=11, interaction_id=1,
+                              pc=cloud([(2, 0.3, 0)]))
+        for path in (True, False):
+            parts = _part(track, le, D=0.6).partition(
+                AbsorbLEScatter(), verbose=False, partition_level_proximity=path)
+            assert not _same_partition(parts, 1, 2), path
+
+    def test_le_pieces_of_two_interactions_are_not_combined(self):
+        a = make_particle(1, PT_IONIZATION, pdg=11, interaction_id=0, pc=cloud([(0, 0, 0)]))
+        b = make_particle(2, PT_IONIZATION, pdg=11, interaction_id=1, pc=cloud([(0.3, 0, 0)]))
+        c = make_particle(3, PT_IONIZATION, pdg=11, interaction_id=1, pc=cloud([(0.6, 0, 0)]))
+        for path in (True, False):
+            parts = _part(a, b, c, D=0.4).partition(
+                CombineLEScatters(), verbose=False, partition_level_proximity=path)
+            assert not _same_partition(parts, 1, 2), path
+            assert _same_partition(parts, 2, 3), path
+
+    def test_le_group_does_not_carry_another_interaction_into_a_track(self):
+        """
+        Wire event 2 of j000000-000004: a Compton electron of interaction 1
+        touched two LE pieces of interaction 11, which touched its Michel
+        positron.  CombineLEScatters made the electron -- created first --
+        the group's representative, and AbsorbLEScatter put the group into
+        the Michel: the electron's points became interaction 11's.
+        """
+        michel  = make_particle(1, PT_PRIMARY, pdg=-11, interaction_id=11,
+                                pc=cloud([(x, 0, 0) for x in range(5)]))
+        compton = make_particle(2, PT_COMPTON, pdg=11, interaction_id=1,
+                                pc=cloud([(10, 0, 0)]))
+        piece_a = make_particle(3, PT_IONIZATION, pdg=11, interaction_id=11,
+                                pc=cloud([(9.5, 0, 0)]))
+        piece_b = make_particle(4, PT_IONIZATION, pdg=11, interaction_id=11,
+                                pc=cloud([(4.5, 0, 0), (9, 0, 0)]))
+        compton.creation_time = 0.6
+        michel.creation_time = piece_a.creation_time = piece_b.creation_time = 673.5
+        for le in (compton, piece_a, piece_b):
+            le.sem_type = SemanticType.kLEScatter
+        prt = _part(michel, compton, piece_a, piece_b, D=0.6)
+        prt.partition_combined([CombineLEScatters(), AbsorbLEScatter()], verbose=False)
+        assert prt.get_representative(2).id == 2
+        assert {prt.get_representative(i).id for i in (1, 3, 4)} == {1}
+        assert all(len(v) == 1 for v in self.interactions(prt).values())
+
+    @pytest.mark.parametrize("seed", range(6))
+    def test_every_partition_holds_one_interaction(self, seed):
+        from pysupera.partitioner import ParticlePartitioner
+        ps = _random_scene(seed)
+        prt = ParticlePartitioner(ps, distance_threshold=0.6, backend="cpu-single",
+                                  enable_diagnostics=False)
+        prt.partition_combined([CombineLEScatters(), AbsorbLEScatter()], verbose=False)
+        reps = self.interactions(prt)
+        assert len(reps) < len(ps)                 # there were merges
+        assert all(len(v) == 1 for v in reps.values())
 
 
 def _random_scene(seed, n=80):

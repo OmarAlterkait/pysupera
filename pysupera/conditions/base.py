@@ -6,6 +6,17 @@ if TYPE_CHECKING:
     from ..data import Particle
 
 
+def interaction_of(p) -> int:
+    """
+    The interaction (vertex row) of a particle or partition representative.
+
+    The proximity conditions merge only partitions of one interaction, and
+    the genealogical ones follow parent links, which never leave one; so a
+    representative's interaction is that of every member of its partition.
+    """
+    return int(getattr(p, "_interaction_id", -1))
+
+
 class PartitionConditionBase(ABC):
     """
     Abstract base class for particle-partitioning conditions.
