@@ -24,7 +24,10 @@ other non-LE fragments.  Below, "instance" stands for either:
   later than everything else.  An instance with no non-LE member, or whose
   non-LE members left no counted step, uses all of its steps.
 * ``first`` is the start of the earliest of those steps, ``last`` the end of
-  the latest (:func:`~pysupera.readers.format_edepsim_h5.step_ends`).
+  the latest (:func:`~pysupera.readers.format_edepsim_h5.step_ends`).  The
+  rows of those two steps are returned too (``first_step``, ``last_step``;
+  not written): :mod:`pysupera.nominal` puts each endpoint in the readout's
+  frame with its own step's drift shift.
 * A ``kShower`` instance has no well-defined last point: ``last_*`` is NaN.
   When a photon heads it and the first counted step is its pair's,
   ``first_mom`` is the summed creation momentum of the pair -- the
@@ -47,6 +50,9 @@ from .utils import InteractionType, PointFeature, SemanticType
 
 #: Columns made here, each (4,) per instance.
 INSTANCE_KINEMATICS_FIELDS = ("first_pos", "first_mom", "last_pos", "last_mom")
+#: Not columns: the event step row each endpoint was taken from (-1 none),
+#: which :mod:`pysupera.nominal` takes the endpoint's drift shift from.
+INSTANCE_STEP_FIELDS = ("first_step", "last_step")
 
 _LE = SemanticType.kLEScatter
 _SHOWER = SemanticType.kShower.value
@@ -140,14 +146,17 @@ def instance_kinematics(inst_groups, particles, steps, step_owner, step_pid,
     -------
     dict
         ``{instance rep id: {name: (4,) float64}}`` for every name in
-        :data:`INSTANCE_KINEMATICS_FIELDS`, NaN where undefined.
+        :data:`INSTANCE_KINEMATICS_FIELDS`, NaN where undefined, and
+        ``{name: int}`` for :data:`INSTANCE_STEP_FIELDS`: the row in *steps*
+        of the step each endpoint was taken from, -1 where undefined.
     """
     by_id = {int(p.id): p for p in particles}
     g4_of_row = np.asarray(track_kin["geant4_trackid"], dtype=np.int64)
     mass_of_row = np.asarray(track_kin["mass"], dtype=np.float64)
     row_of_g4 = {int(t): k for k, t in enumerate(g4_of_row)}
     nan4 = lambda: np.full(4, np.nan)
-    out = {int(g.rep_id): {k: nan4() for k in INSTANCE_KINEMATICS_FIELDS}
+    out = {int(g.rep_id): dict({k: nan4() for k in INSTANCE_KINEMATICS_FIELDS},
+                               **{k: -1 for k in INSTANCE_STEP_FIELDS})
            for g in inst_groups}
     if not len(steps) or not inst_groups:
         return out
@@ -217,8 +226,10 @@ def instance_kinematics(inst_groups, particles, steps, step_owner, step_pid,
         rid = int(rid)
         o = out[rid]
         o["first_pos"], o["first_mom"] = f_pos[k], f_mom[k]
+        o["first_step"] = int(first[k])
         if sem_of[rid] != _SHOWER:
             o["last_pos"], o["last_mom"] = l_pos[k], l_mom[k]
+            o["last_step"] = int(last[k])
             continue
         rows = _pair_rows(by_id.get(rid), members_of[rid], by_id, row_of_g4)
         # Only when the shower's first counted step is the pair's: a pair

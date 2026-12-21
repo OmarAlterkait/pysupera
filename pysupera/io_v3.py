@@ -47,8 +47,8 @@ Layout
                                            (-1 none) and pysupera.nominal
                                            status (0 ok, 1 outside every
                                            volume, 2 no position, 3 no
-                                           readout geometry, 4 no step in
-                                           its volume)
+                                           readout geometry, 4 no step of
+                                           its own in its volume)
     inter/offsets    (n_events+1,) int64   interaction rows per event
     inter/<col>      (K,)                  see _INTER
     inter/vertex_nominal (K, 3) float32,   4.3: the vertex x, y, z, time in
@@ -110,9 +110,12 @@ the original vertex row survives as ``vertex_id``.
 Nominal frame (4.3): ``*_nominal`` is where the readout put a point, the
 frame of the JAXTPC hits: ``(x - drift_direction * drift_velocity * t, y, z)
 + drift_shift``, the interaction taken at Geant4 ``t = 0`` and
-``drift_shift`` what JAXTPC's drift did to the charge of the step nearest to
-the point (step_deposit; space charge, 0 without it; :mod:`pysupera.nominal`).
-The physical ``first_pos`` / ``last_pos`` and vertex ``x, y, z`` are
+``drift_shift`` what JAXTPC's drift did to the charge of the step the point
+was made from (step_deposit; space charge, 0 without it): an endpoint's own
+first or last step, a vertex's the first step of a primary starting at it,
+NaN with status 4 when no primary's first point is the vertex
+(:mod:`pysupera.nominal`).  The physical ``first_pos`` / ``last_pos`` and
+vertex ``x, y, z`` are
 unchanged.  A 4.2 file has none of these columns, and
 the reader leaves them out.
 """

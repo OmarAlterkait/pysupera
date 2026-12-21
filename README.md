@@ -1058,12 +1058,22 @@ deposits the group collected ([`pysupera.kinematics`](pysupera/kinematics.py);
   the charge reached the anode. JAXTPC records per step what its drift did
   beyond that (step_deposit `drift_shift`: space charge's change of the
   drift time as an x shift and its transverse displacement; 0 without space
-  charge), and a point takes the shift of the step nearest to it in its
-  volume: `(x - drift_direction * v * t, y, z) + drift_shift`
-  ([`pysupera.nominal`](pysupera/nominal.py)). For an end point that is its
-  own step's; for a vertex the nearest charge's. `*_status`: 0 ok, 1
-  outside every volume, 2 no position, 3 no readout geometry, 4 no step in
-  its volume. Match a keypoint only against hits of its own volume.
+  charge), and a point takes the shift of the step it was made from:
+  `(x - drift_direction * v * t, y, z) + drift_shift`
+  ([`pysupera.nominal`](pysupera/nominal.py)). For `first_pos` and
+  `last_pos` that is the earliest or latest counted step above, the one
+  the point and `first_mom` / `last_mom` come from. A vertex is where its
+  primaries start (a primary is the vertex's when its x, y, z, t equal the
+  vertex's within `np.isclose(atol=1e-4)`), so it takes the first step of
+  a primary whose `first_pos` passes that same test -- earliest `first_pos`
+  time, then smallest row, if several do. If none does (only neutral
+  primaries, or charged ones the readout first saw elsewhere) nothing the
+  readout recorded was made at the vertex, and `vertex_nominal` is NaN
+  with status 4. The volume is that of the true position (JAXTPC's
+  half-open ranges, the rule it assigned the steps with). `*_status`: 0
+  ok, 1 outside every volume, 2 no position, 3 no readout geometry, 4 the
+  point has no step of its own in its volume. Match a keypoint only
+  against hits of its own volume.
 
 All float64, although the input is float32, so that `E − mass` keeps a slow
 nucleus's kinetic energy: a float32 E for ⁴⁰Ar resolves only ~2 keV.

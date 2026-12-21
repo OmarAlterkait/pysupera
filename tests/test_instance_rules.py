@@ -395,6 +395,8 @@ class TestInstanceKinematics:
         assert out["first_pos"][2] == pytest.approx(0.5)     # 1 - dx/2
         assert out["last_pos"][2] == pytest.approx(3.5)      # not the blob
         assert out["last_mom"][2] == pytest.approx(280)
+        # the steps the endpoints were made from, for the nominal frame
+        assert (out["first_step"], out["last_step"]) == (0, 2)
 
     def test_an_le_only_instance_uses_all_its_steps(self):
         blob = make_particle(0, PT_COMPTON, pdg=11, n_pts=2)
@@ -434,6 +436,7 @@ class TestInstanceKinematics:
         np.testing.assert_allclose(out["first_mom"], [0, 0, 9, 9.5])
         assert out["first_pos"][2] == pytest.approx(9.5)
         assert np.isnan(out["last_pos"]).all() and np.isnan(out["last_mom"]).all()
+        assert out["first_step"] == 0 and out["last_step"] == -1
 
     def test_a_low_energy_pair_still_starts_the_shower(self):
         parts, steps, kin, g = self.shower()
@@ -450,6 +453,7 @@ class TestInstanceKinematics:
                                   counted=np.array([False, False, True]))[0]
         assert out["first_pos"][2] == pytest.approx(39.5)
         assert out["first_mom"][2] == pytest.approx(1.0)
+        assert out["first_step"] == 2
 
     def test_steps_follow_the_voxels_that_hold_them(self):
         a = make_particle(0, PT_TRACK, pdg=13, n_pts=1)

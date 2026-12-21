@@ -1178,8 +1178,9 @@ class JaxtpcHDF5Reader(EventReaderBase):
     def _step_drift(self, steps, event_key, seg_volumes):
         """
         :class:`~pysupera.nominal.StepDrift` of the event: per EDepSim step
-        its volume (-1 outside every volume) and the drift shift JAXTPC
-        applied to its charge (format 4 ``drift_shift``, mm; NaN outside).
+        (the rows of :attr:`last_steps`) the volume JAXTPC simulated it in
+        (-1 outside every volume) and the drift shift JAXTPC applied to its
+        charge (format 4 ``drift_shift``, mm; NaN outside).
         None without a readout geometry (:attr:`drift_geometry`), when the
         nominal columns are not made.
         """
@@ -1192,8 +1193,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
                                                    seg_volumes):
             volume[idx] = v
             shift[idx] = vg['drift_shift'][:len(idx)]
-        return StepDrift(np.c_[steps['x'], steps['y'], steps['z']].astype(np.float64),
-                         volume, shift)
+        return StepDrift(volume, shift)
 
     def _step_owner(self, steps, parts):
         """Per EDepSim step, the row of *parts* that made it; -1 for none."""

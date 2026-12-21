@@ -1,5 +1,6 @@
 """Nominal-frame endpoints (pysupera.nominal, format 4.3): the nominal frame
-plus the drift shift JAXTPC applied to the nearest step's charge."""
+plus the drift shift JAXTPC applied to the charge of the step each point was
+made from; a vertex takes the first step of a primary that starts at it."""
 import types
 
 import h5py
@@ -10,7 +11,7 @@ import yaml
 from pysupera.nominal import (DriftGeometry, NominalGeometryError, STATUS_NONFINITE,
                               STATUS_NO_GEOMETRY, STATUS_NO_STEP, STATUS_OK, STATUS_OUTSIDE,
                               StepDrift, add_nominal_columns, drift_geometry_from_config,
-                              nominal_position)
+                              nominal_position, vertex_steps)
 from pysupera.readers.pixel_hits import resolve_volume_geometry
 
 # the f3_10k detector: two volumes split at x = 0, anodes on the outer faces
@@ -29,8 +30,15 @@ def geom():
 
 
 def still():
-    """One step per volume, no drift shift (no space charge)."""
-    return StepDrift([[-1000., 0., 0.], [1000., 0., 0.]], [0, 1], np.zeros((2, 3)))
+    """One step per volume (row = volume), no drift shift (no space charge)."""
+    return StepDrift([0, 1], np.zeros((2, 3)))
+
+
+def own(pts):
+    """Each point made from the :func:`still` step of the volume holding it."""
+    a = np.asarray(pts, dtype=np.float64).reshape(-1, 4)
+    v = geom().volume_of(np.nan_to_num(a[:, :3], nan=1e9))
+    return np.where(np.isfinite(a).all(1), v, -1)
 
 
 def test_formula_x_minus_dir_v_t():
@@ -38,7 +46,7 @@ def test_formula_x_minus_dir_v_t():
     n = 2000
     xyz = rng.uniform(-2150, 2150, (n, 3))
     t_ns = rng.uniform(-5e5, 1.3e6, n)
-    out, vol, st = nominal_position(np.c_[xyz, t_ns], geom(), still())
+    out, vol, st = nominal_position(np.c_[xyz, t_ns], geom(), still(), own(np.c_[xyz, t_ns]))
     assert (st == STATUS_OK).all()
     exp_vol = (xyz[:, 0] >= 0).astype(int)
     assert np.array_equal(vol, exp_vol)
@@ -50,11 +58,11 @@ def test_formula_x_minus_dir_v_t():
 
 
 def test_t_zero_is_identity_and_sign():
-    out, _, _ = nominal_position([[-100., 1., 2., 0.], [100., 1., 2., 0.]], geom(), still())
+    out, _, _ = nominal_position([[-100., 1., 2., 0.], [100., 1., 2., 0.]], geom(), still(), [0, 1])
     np.testing.assert_array_equal(out, [[-100., 1., 2.], [100., 1., 2.]])
     # 1000 ns late: the readout puts the point 1.6 mm further from the anode,
     # i.e. toward the cathode at x = 0 in both volumes
-    out, _, _ = nominal_position([[-100., 1., 2., 1000.], [100., 1., 2., 1000.]], geom(), still())
+    out, _, _ = nominal_position([[-100., 1., 2., 1000.], [100., 1., 2., 1000.]], geom(), still(), [0, 1])
     np.testing.assert_allclose(out[:, 0], [-100. + 1.6, 100. - 1.6], atol=1e-4)
 
 
@@ -79,7 +87,8 @@ def test_inverse_of_pixel_hits_to_xyz(v):
     py = (y - g.y_min_mm) / PITCH - 0.5
     pz = (z - g.z_min_mm) / PITCH - 0.5
     hx, hy, hz = g.to_xyz(py, pz, tick)
-    out, vol, st = nominal_position(np.c_[x, y, z, t_us * 1e3], geom(), still())
+    out, vol, st = nominal_position(np.c_[x, y, z, t_us * 1e3], geom(), still(),
+                                    np.full(n, v))
     assert (st == STATUS_OK).all() and (vol == v).all()
     np.testing.assert_allclose(out[:, 0], hx, rtol=0, atol=2e-3)
     np.testing.assert_allclose(out[:, 1], hy, rtol=0, atol=2e-3)
@@ -93,7 +102,7 @@ def test_outside_nan_and_boundaries():
                     [0., 2500., 0., 0.],        # outside in y
                     [np.nan, 0., 0., 0.],
                     [0., 0., 0., np.inf]])
-    out, vol, st = nominal_position(pts, geom(), still())
+    out, vol, st = nominal_position(pts, geom(), still(), own(pts))
     assert st.tolist() == [STATUS_OK, STATUS_OK, STATUS_OUTSIDE, STATUS_OUTSIDE,
                            STATUS_NONFINITE, STATUS_NONFINITE]
     assert vol.tolist() == [1, 0, -1, -1, -1, -1]
@@ -102,37 +111,85 @@ def test_outside_nan_and_boundaries():
 
 def test_no_geometry():
     for g, d in ((None, still()), (geom(), None)):
-        out, vol, st = nominal_position(np.zeros((3, 4)), g, d)
+        out, vol, st = nominal_position(np.zeros((3, 4)), g, d, [1, 1, 1])
         assert (st == STATUS_NO_GEOMETRY).all() and (vol == -1).all() and np.isnan(out).all()
-    out, vol, st = nominal_position(np.zeros((0, 4)), geom(), still())
+    out, vol, st = nominal_position(np.zeros((0, 4)), geom(), still(), [])
     assert out.shape == (0, 3) and vol.shape == (0,) and st.shape == (0,)
 
 
-def test_drift_shift_of_the_nearest_step_in_the_volume():
-    """A point takes the drift shift of the step nearest to it in its own
-    volume: never a nearer step across the cathode."""
-    d = StepDrift([[-10., 0., 0.], [-900., 0., 0.], [5., 0., 0.]], [0, 0, 1],
-                  [[1., 2., 3.], [-1., -2., -3.], [7., 8., 9.]])
-    pts = np.array([[-1., 0., 0., 0.],          # volume 0; the volume-1 step is nearer
+def test_drift_shift_of_the_points_own_step():
+    """A point takes the drift shift of the step it was made from, however
+    near another step is."""
+    d = StepDrift([0, 0, 1], [[1., 2., 3.], [-1., -2., -3.], [7., 8., 9.]])
+    pts = np.array([[-1., 0., 0., 0.],
                     [-800., 1., 1., 0.],
                     [100., 0., 0., 1000.]])     # volume 1, 1000 ns: 1.6 mm toward the cathode
-    out, vol, st = nominal_position(pts, geom(), d)
+    out, vol, st = nominal_position(pts, geom(), d, [1, 0, 2])
     assert (st == STATUS_OK).all() and vol.tolist() == [0, 0, 1]
-    np.testing.assert_allclose(out, [[0., 2., 3.], [-801., -1., -2.], [100. - 1.6 + 7., 8., 9.]],
+    np.testing.assert_allclose(out, [[-2., -2., -3.], [-799., 3., 4.], [100. - 1.6 + 7., 8., 9.]],
                                atol=1e-4)
 
 
-def test_no_step_in_the_volume():
-    d = StepDrift([[-10., 0., 0.]], [0], [[1., 0., 0.]])
-    out, vol, st = nominal_position([[-5., 0., 0., 0.], [5., 0., 0., 0.]], geom(), d)
-    assert st.tolist() == [STATUS_OK, STATUS_NO_STEP] and vol.tolist() == [0, 1]
-    assert np.isfinite(out[0]).all() and np.isnan(out[1]).all()
+def test_no_own_step_in_the_volume():
+    """No step (-1), or a step JAXTPC simulated in another volume: no shift."""
+    d = StepDrift([0, 1], [[1., 0., 0.], [2., 0., 0.]])
+    pts = [[-5., 0., 0., 0.], [5., 0., 0., 0.], [-5., 0., 0., 0.]]
+    out, vol, st = nominal_position(pts, geom(), d, [0, 0, -1])
+    assert st.tolist() == [STATUS_OK, STATUS_NO_STEP, STATUS_NO_STEP] and vol.tolist() == [0, 1, 0]
+    assert np.isfinite(out[0]).all() and np.isnan(out[1:]).all()
+
+
+def test_step_row_must_exist():
+    with pytest.raises(NominalGeometryError, match="beyond"):
+        nominal_position([[-5., 0., 0., 0.]], geom(), still(), [2])
 
 
 def test_step_drift_needs_a_shift_inside_a_volume():
-    StepDrift([[0., 3000., 0.]], [-1], [[np.nan] * 3])           # outside: no shift, fine
+    StepDrift([-1], [[np.nan] * 3])           # outside: no shift, fine
     with pytest.raises(NominalGeometryError, match="no drift shift"):
-        StepDrift([[0., 0., 0.]], [1], [[np.nan] * 3])
+        StepDrift([1], [[np.nan] * 3])
+
+
+def _vertex_event(first, parent, inter):
+    """Particle columns (ids are rows) and one interaction at (300, 0, 0) t = 2000."""
+    cols = {"id": np.arange(len(parent)), "parent_id": np.asarray(parent),
+            "interaction_id": np.asarray(inter), "first_pos": np.asarray(first, dtype=np.float64)}
+    vtx = {"x": np.array([300.], np.float32), "y": np.zeros(1, np.float32),
+           "z": np.zeros(1, np.float32), "time": np.array([2000.], np.float32)}
+    return cols, vtx
+
+
+def test_vertex_takes_a_primarys_first_step_at_it():
+    at = [300., 0., 0., 2000.]
+    cols, vtx = _vertex_event([[310., 0., 0., 2001.],    # primary, first seen elsewhere
+                               at,                      # a secondary at the vertex: not a primary
+                               at, at],                 # two primaries starting there
+                              parent=[0, 0, 2, 3], inter=[0, 0, 0, 0])
+    assert vertex_steps(cols, vtx, [7, 8, 9, 5]).tolist() == [9]     # tie: smallest row
+    cols["first_pos"][3, 3] = 2000. - 5e-5                           # earlier, within the test
+    assert vertex_steps(cols, vtx, [7, 8, 9, 5]).tolist() == [5]
+
+
+def test_vertex_match_is_starts_at():
+    """The same np.isclose(atol=1e-4) test that made the primary the vertex's."""
+    cols, vtx = _vertex_event([[300., 5e-5, 0., 2000.]], parent=[0], inter=[0])
+    assert vertex_steps(cols, vtx, [4]).tolist() == [4]
+    cols["first_pos"][0, 1] = 1e-3
+    assert vertex_steps(cols, vtx, [4]).tolist() == [-1]
+    cols["first_pos"][0, 1] = 0.
+    assert vertex_steps(cols, vtx, [-1]).tolist() == [-1]                # no first step
+
+
+def test_vertex_no_primary_first_point_at_it_is_nan():
+    first = np.array([[310., 0., 0., 2001.]])
+    cols = {"id": np.arange(1), "parent_id": np.zeros(1, int), "interaction_id": np.zeros(1, int),
+            "first_pos": first, "last_pos": np.full((1, 4), np.nan)}
+    inter = {"x": np.array([300.], np.float32), "y": np.zeros(1, np.float32),
+             "z": np.zeros(1, np.float32), "time": np.array([2000.], np.float32)}
+    add_nominal_columns(cols, inter, geom(), still(), {"first_step": [1], "last_step": [-1]})
+    assert inter["vertex_status"].tolist() == [STATUS_NO_STEP]
+    assert inter["vertex_volume"].tolist() == [1] and np.isnan(inter["vertex_nominal"]).all()
+    assert cols["first_status"].tolist() == [STATUS_OK]
 
 
 def _config(tmp_path, **over):
@@ -187,13 +244,15 @@ def test_file_disagreeing_with_itself_raises(tmp_path):
 
 
 def test_add_nominal_columns_each_endpoint_own_time():
-    first = np.array([[-500., 0., 0., 1000.], [np.nan] * 4])
+    first = np.array([[300., 0., 0., 2000.], [np.nan] * 4])
     last = np.array([[-400., 0., 0., 5000.], [600., 0., 0., 0.]])
-    cols = {"first_pos": first, "last_pos": last}
+    cols = {"id": np.arange(2), "parent_id": np.arange(2), "interaction_id": np.array([0, -1]),
+            "first_pos": first, "last_pos": last}
     inter = {"x": np.array([300.], np.float32), "y": np.zeros(1, np.float32),
              "z": np.zeros(1, np.float32), "time": np.array([2000.], np.float32)}
-    add_nominal_columns(cols, inter, geom(), still())
-    np.testing.assert_allclose(cols["first_pos_nominal"][0], [-500. + 1.6, 0, 0], atol=1e-4)
+    add_nominal_columns(cols, inter, geom(), still(),
+                        {"first_step": [1, -1], "last_step": [0, 1]})
+    np.testing.assert_allclose(cols["first_pos_nominal"][0], [300. - 3.2, 0, 0], atol=1e-4)
     np.testing.assert_allclose(cols["last_pos_nominal"][0], [-400. + 8.0, 0, 0], atol=1e-4)
     assert cols["first_status"].tolist() == [0, STATUS_NONFINITE]
     assert cols["last_volume"].tolist() == [0, 1]
@@ -215,7 +274,10 @@ def test_writer_reader_round_trip(tmp_path, label):
     # give the instance row an endpoint
     k = int(np.flatnonzero(lay.columns["inst_id"] == lay.columns["id"])[0])
     lay.columns["first_pos"][k] = [-500., 1., 2., 1000.]
-    add_nominal_columns(lay.columns, lay.interactions, geom(), still())
+    first_step = np.full(len(lay.rows), -1)
+    first_step[k] = 0
+    add_nominal_columns(lay.columns, lay.interactions, geom(), still(),
+                        {"first_step": first_step})
     p = str(tmp_path / "o.h5")
     with (LabelWriter(p) if label else open_writer_v3(p)) as w:
         w.append_event(lay)
