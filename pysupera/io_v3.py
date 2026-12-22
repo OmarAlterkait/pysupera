@@ -135,7 +135,7 @@ _LE_CODE = _ST.kLEScatter.value
 #: 4.2.0: a particle id is its row within the event (4.1 and earlier: its
 #: index in the partitioner's full list, so not a row).
 #: 4.3.0: nominal-frame endpoints and vertices (pysupera.nominal); a JAXTPC
-#: format 3 step counts only if its own charge reached the window; a Michel
+#: format 4 step counts only if its own charge reached the window; a Michel
 #: or delta group's last point is its electron's (pysupera.kinematics).
 FORMAT_VERSION_V3 = "4.3.0"
 

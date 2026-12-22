@@ -185,7 +185,7 @@ def test_missing_entry_and_mismatched_files(tmp_path):
         _reader(e7, h, seg=s)._entry_key(0)
 
 
-def test_a_format3_file_without_entries_pairs_nothing(tmp_path):
+def test_an_entry_file_without_entries_pairs_nothing(tmp_path):
     """Every event skipped: no entry_ groups, which is not format 1."""
     e7 = _edepsim(str(tmp_path / "e7.h5"), job=7)
     h = _jaxtpc(str(tmp_path / "hits.h5"), [e7], [])
