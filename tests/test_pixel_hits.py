@@ -175,7 +175,7 @@ def test_on_sensor_selects_exactly_the_sensor_pixels():
 
 
 def test_check_cells_match_compares_sets_not_entries():
-    # format 3: several groups' entries on one cell are one cell
+    # format 4: several groups' entries on one cell are one cell
     sensor = np.unique(pixel_key([1, 2], [1, 2], [10, 20]))
     check_cells_match(sensor, [1, 1, 2], [1, 1, 2], [10, 10, 20])
     check_cells_match(np.zeros(0, dtype=np.int64), [], [], [])

@@ -1,4 +1,4 @@
-"""check_pixel_labels on a format 3 plane, which has no on_sensor."""
+"""check_pixel_labels on a format 4 plane, which has no on_sensor."""
 import numpy as np
 import pytest
 

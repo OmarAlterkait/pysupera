@@ -6,7 +6,7 @@ The viewers draw one row per hit, so by default every CSR entry is decoded
 CSR arrays (``charges_i16``, ``delta_*``) are left behind.  ``--centres-only``
 keeps just the centres, a small fraction of the size.  Both CSR layouts are
 decoded: before format 3, ``center_*`` + ``delta_*`` with the charge relative
-to ``peak_charges``; format 3, ``group_center_*`` + ``offset_*`` with an
+to ``peak_charges``; format 4, ``group_center_*`` + ``offset_*`` with an
 absolute ``charge`` times its ``scale_factor``.  The decoded rows have the same
 names either way, so a viewer need not know which it got.
 
@@ -19,7 +19,8 @@ readout     plane group    centre arrays
 ``pixel``   ``Pixel``      ``center_py``, ``center_pz``, ``center_times``
 ==========  =============  ==============================================
 
-Planes are found structurally -- any subgroup holding ``group_ids`` is one --
+Planes are found structurally -- any subgroup holding ``group_ids``, or in
+format 4, which numbers groups by position, ``group_sizes``, is one --
 rather than by name, so a readout this module has never heard of still comes
 through with whatever centres it stores.  ``config``'s attributes are copied
 across as well, because ``readout_type`` is what tells the viewer which kind
@@ -53,7 +54,7 @@ def _plane_names(vol_group) -> list[str]:
     import h5py
     return [k for k in vol_group.keys()
             if isinstance(vol_group[k], h5py.Group)
-            and "group_ids" in vol_group[k]]
+            and ("group_ids" in vol_group[k] or "group_sizes" in vol_group[k])]
 
 
 #: Per-entry charge datasets JAXTPC writes, and the scale each is stored at.
@@ -100,7 +101,7 @@ def decode_hits(plane) -> dict:
 
 
 def _decode_hits3(plane, sizes, n) -> dict:
-    """:func:`decode_hits` for a format 3 plane (``group_center_*``, ``offset_*``)."""
+    """:func:`decode_hits` for a format 4 plane (``group_center_*``, ``offset_*``)."""
     import numpy as np
     if len(plane["offset_time"]) != n:
         raise ValueError(

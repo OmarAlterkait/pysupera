@@ -239,7 +239,7 @@ the same order as the file's CSR, so row *k* lines up with entry *k* of the
 output's `hit_labels`. It finds planes structurally and copies `config`, so
 it needs no flag to tell wire from pixel. `--centres-only` keeps just the
 group centres, for a much smaller file when the per-hit rows are not needed.
-It reads both CSR layouts: format 3 (`group_center_*` plus `offset_*`, charge
+It reads both CSR layouts: format 4 (`group_center_*` plus `offset_*`, charge
 times the plane's `scale_factor`, events named `entry_NNNNNN`) and the older
 one (`center_*`, `delta_*`, `charges_*`, events named `event_NNN`).
 `vis_drift.html` finds the event by the output's `events/jaxtpc_entry`.
@@ -320,7 +320,7 @@ The semantic-type strip filters classes in and out of both panes, the
 **show ≥** slider per pane hides the faintest points by percentile, showing
 the absolute value it lands on. By default only on-sensor hits are drawn —
 the ones the model sees; **off-sensor hits** adds the rest, which carry no
-label (`-1`) and are drawn grey. (A format 3 output has no `on_sensor`: its
+label (`-1`) and are drawn grey. (A format 4 output has no `on_sensor`: its
 hit cells are exactly the sensor's, so every hit is drawn.)
 
 **First and last points.** The truth pane marks `first_pos` / `last_pos`, the
@@ -715,7 +715,7 @@ two first/last points are chosen:
   pixel readout draws them, drift shift included, with a volume and a status
   per point (see [Nominal positions](#nominal-positions-43)). The physical
   columns are unchanged. A 4.2 file has none of these and reads as before.
-- **A step counts only if its own charge was recorded** (JAXTPC format 3):
+- **A step counts only if its own charge was recorded** (JAXTPC format 4):
   besides its group having left hits, the step's charge must reach a readout
   plane inside the window (`step_deposit/in_window`). On 5 events this moves
   2 of 24,367 first and 5 of 23,559 last points, all by under 1.2 mm.
@@ -808,11 +808,17 @@ limit). If no input event has an entry although the JAXTPC files hold entries, t
 files do not go with the inputs and the run stops. Every dataset is
 Blosc-zstd (`io.compression` does not apply), so readers need `import hdf5plugin`.
 
-Format 3 inputs (step, mctruth, hits and step_deposit files): `io.input_path` is the
-mctruth file, `reader.jaxtpc_seg_path` the step file, `reader.jaxtpc_inst_path` the
-hits file and `reader.jaxtpc_step_deposit_path` the step_deposit file. The groups
-are the simulation's, read from `step_deposit` (`group_runs` over its `step_index`
-rows); a group's track is its first step's.
+Format 4 inputs (edep-sim step and mctruth files, JAXTPC hits, step_deposit and
+corr files; `pysupera/readers/format4.py`): `io.input_path` is the mctruth file,
+`reader.jaxtpc_seg_path` the step file, `reader.jaxtpc_inst_path` the hits file and
+`reader.jaxtpc_step_deposit_path` the step_deposit file; the corr file is found
+beside it (`<task>/corr/X_corr_Y.h5`). The step file is in position order and
+carries no particle identity: the steps are read in Geant4 order through mctruth
+`steps/step_row`, with `steps/track_id` and `steps/p`. The groups are the
+simulation's, read from `step_deposit`'s `group` column; a group's track is its
+steps'. The hits file numbers its groups per plane; corr gives each its volume
+group. Format-3 files are refused; JAXTPC's `production/migrate_f3.py` rewrites
+them as format 4.
 
 ### Layout
 
@@ -1079,7 +1085,7 @@ deposits the group collected ([`pysupera.kinematics`](pysupera/kinematics.py);
   defragmentation, absorption and shower merging, as the points do.
 - Only *counted* steps are used — the root attribute `kinematics_steps`:
   `visible` with JAXTPC, `all` with plain EDepSim. Visible means the step's
-  group left an entry on a readout plane and, with format 3 input, that the
+  group left an entry on a readout plane and, with format 4 input, that the
   step's own charge reached a plane inside the readout window
   (`step_deposit/in_window`, 4.3): a group can be in the image while its
   earliest or latest step arrived after the window closed, and such a step is
@@ -1141,14 +1147,26 @@ to be where the image puts the particle. `first_pos_nominal`,
 ([`pysupera.nominal`](pysupera/nominal.py)):
 
 ```
-x_nominal = x − drift_direction · v · t + drift_direction · x_offset
-y_nominal = y,   z_nominal = z
+x_nominal = x − drift_direction · v · t + drift_direction · x_offset + shift_x
+y_nominal = y + shift_y,   z_nominal = z + shift_z
 ```
 
 with `t` the point's own Geant4 time and the volume the one holding the true
 position (JAXTPC's half-open ranges). Each endpoint is moved with its volume's
 drift direction, so a cathode-crossing particle's first and last points land
 on the two pieces the image shows.
+
+**`shift` is what space charge did to the point's own step** (0 without it).
+JAXTPC records per step where its drift put the charge minus where the nominal
+drift would (`step_deposit/drift_shift`), and a point takes that of the step it
+was made from: for `first_pos` / `last_pos`, the earliest or latest step above.
+A vertex is where its primaries start (a primary is the vertex's when its x, y,
+z, t equal the vertex's within `np.isclose(atol=1e-4)`), so it takes the first
+step of a primary whose `first_pos` passes that same test — the earliest, then
+the smallest row, if several do. If none does (only neutral primaries, or
+charged ones the readout first saw elsewhere), nothing in the image was made at
+the vertex: `vertex_nominal` is NaN with status 4, with or without space
+charge.
 
 **`x_offset` is measured, not assumed.** A hit's x comes from its tick index,
 and the charge a deposit leaves is centred about half a tick from its arrival
@@ -1163,20 +1181,22 @@ anode** in both volumes, spread 0.08 mm over 42,419 groups, y and z unbiased
 (< 0.002 mm). A transverse bias above 0.05 mm stops the run instead, since a
 shift along x cannot correct it. The run prints the measurement
 (`[run] drift offset ...`) and records it per input in the root attribute
-`nominal_geometry`. Until it is made — or for a non-format-3 input — the
+`nominal_geometry`. Until it is made — or for a non-format-4 input — the
 reader reports no geometry, and the points get status 3 rather than ones
 half a tick off.
 
 The rest of the geometry comes from the hits file's `config`
 (`volume_ranges`, `drift_direction`, `velocity_cm_us`); a stated
 `pixel_pitch_mm`, `pixel_drift_direction` or `drift_velocity_mm_us` that
-disagrees with it stops the run. **Space charge is not supported**: a file
-simulated with `include_sce` is refused, since its distortion moves the
-transverse position too and needs the map JAXTPC applied.
+disagrees with it stops the run. A file
+simulated with space charge (`include_sce`) but without `drift_shift` is
+refused. With it, the shift is added to the deposits before `x_offset` is
+measured, so space charge enters neither the offset nor the transverse check.
 
 `*_status`: 0 ok; 1 the true position is in no volume; 2 no position (no
 point at all, such as a shower's last); 3 no readout geometry (plain EDepSim,
-pre-format-3 JAXTPC, or before the offset is measured). The nominal columns
+pre-format-3 JAXTPC, or before the offset is measured); 4 a vertex at which no
+primary is first seen. The nominal columns
 are NaN unless the status is 0. `*_volume` is the volume, -1 for none.
 
 ### Interaction columns
@@ -1320,7 +1340,7 @@ through the same code path:
 |---|---|---|
 | plane subgroups per volume | `U`, `V`, `Y` | `Pixel` |
 | what one hit records | a wire and a drift tick | two pixel indices and a drift tick |
-| hit centres in the hits file | `center_wires`, `center_times` (format 3: `group_center_wire`, `group_center_time`) | `center_py`, `center_pz`, `center_times` (format 3: `group_center_py`, `group_center_pz`, `group_center_time`) |
+| hit centres in the hits file | `center_wires`, `center_times` (format 4: `group_center_wire`, `group_center_time`) | `center_py`, `center_pz`, `center_times` (format 4: `group_center_py`, `group_center_pz`, `group_center_time`) |
 | the image it forms | three 2-D projections | one natively 3-D image |
 
 **Nothing in the reader branches on this, and that is the point.** Visibility
@@ -1393,7 +1413,7 @@ groups, a cell's hit charge is its sensor value. But JAXTPC thresholds the *sum*
 (`threshold_adc`, 7 here) and keeps every group's share regardless, so about
 half the cells in such a hits file are ones the sensor never recorded.
 
-A format 3 hits file stores entries on exactly the sensor's cells: on each, the
+A format 4 hits file stores entries on exactly the sensor's cells: on each, the
 shares above `hits_threshold` and always the largest one (JAXTPC
 `production/save.py:select_hits`). The reader checks that the two sets of cells
 are equal, event by event and volume by volume, and stops if they are not; it
@@ -1414,7 +1434,7 @@ hits file — the reader checks.
 Before format 3, several groups can share a cell, so a sensor cell carries on
 average about eight hits, one per group share; the mask removes only 14% of the
 hit entries, since the cells it drops are the faint ones with few shares. Those
-are the hits `hit_labels/` marks `on_sensor = false` and labels -1. A format 3
+are the hits `hit_labels/` marks `on_sensor = false` and labels -1. A format 4
 file has no such hits, so its `hit_labels/` has no `on_sensor` and every hit
 carries a label (checked when the file is written).
 
@@ -1469,7 +1489,7 @@ after the readout window closed.
 **`hit_labels/` — one label per hit, aligned with the JAXTPC hits file.**
 A *hit* is one entry of a plane's CSR in the hits file: one sample, a pixel
 (or wire) and a tick with its charge — for pixel, an entry of
-`Pixel/charges_i16` (format 3: `Pixel/charge`). For every plane of every volume, entry *k* labels CSR
+`Pixel/charges_i16` (format 4: `Pixel/charge`). For every plane of every volume, entry *k* labels CSR
 entry *k* of that plane in the hits file (`entry_N/volume_V/<source>`, with
 `N` = `events/jaxtpc_entry[ev]`), so a loader reads hits and labels with the
 same index:
@@ -1486,7 +1506,7 @@ hit_labels/volume{V}/plane{P}/        attrs: source ("U", "V", "Y" or "Pixel")
 `P` is JAXTPC's plane index (U, V, Y = 0, 1, 2; a pixel readout has one).
 For wire every hit is labelled by its group's owner. For pixel each hit is
 labelled by the particle it was partitioned into, and exactly the hits off
-the sensor image are -1 (in format 3 there are none, so no hit is) — checked
+the sensor image are -1 (in format 4 there are none, so no hit is) — checked
 when the file is written. A fragment row's
 `frag_inst_id` names its instance, so hit → fragment → instance needs no
 point ranges; every fragment and instance a hit names has a row.
@@ -1552,7 +1572,7 @@ fitted intercept is `x_anode + drift_direction · mm_per_tick ·
 reference_tick`. So the anode is taken from the volume's stated extent
 (`config/volume_ranges`, which is geometry and not in doubt) and the
 reference tick is stated too: `reader.hit_reference_tick`, or, when it is not
-set, the hits file's pre-window (`pre_window_us / time_step_us`, format 3) or
+set, the hits file's pre-window (`pre_window_us / time_step_us`, format 4) or
 0. The tick the data implies is reported as `reference_tick_derived`: zero on a
 run whose window opens at Geant4 t=0, the pre-window on a run with one.
 
@@ -1614,7 +1634,7 @@ effect this mode exists to measure is calibrated away instead of measured.
 | anode face | `config/volume_ranges` in the hits file — read for you |
 | drift velocity, sampling period | the JAXTPC **sensor** file, via `reader.jaxtpc_sensor_path` |
 | pixel pitch, drift direction | `reader.pixel_pitch_mm`, `reader.pixel_drift_direction` — no output file records these |
-| reference tick | `reader.hit_reference_tick`; not set: the hits file's pre-window (format 3), else 0 |
+| reference tick | `reader.hit_reference_tick`; not set: the hits file's pre-window (format 4), else 0 |
 
 The reader applies them as given, converts each group's hit centre, and
 measures the distance to the deposits behind it. A disagreement raises,
@@ -1786,7 +1806,7 @@ groups = np.flatnonzero(frag_owner == my_fragment_id)
 hits   = np.flatnonzero(np.isin(gid, groups))          # hit (CSR entry) indices
 # pixel before format 3: this includes the groups' hits off the sensor image,
 # which hit_labels labels -1; to match it, keep hits[on[hits]] with
-# on = store.hit_labels(ev)[(0, 0)]["on_sensor"]  (format 3 has none off it)
+# on = store.hit_labels(ev)[(0, 0)]["on_sensor"]  (format 4 has none off it)
 ```
 
 The join is the same either way — a hit names its group, and `groups/` names
@@ -1928,7 +1948,7 @@ inputs/edepsim        (I,) str        the EDepSim inputs, in run order
 inputs/jaxtpc_step    (I,) str        their JAXTPC step / hits / sensor files,
 inputs/jaxtpc_hits    (I,) str        one row per EDepSim input ("" when not
 inputs/jaxtpc_sensor  (I,) str        used; a merged JAXTPC file repeats)
-inputs/jaxtpc_step_deposit (I,) str   (format 3)
+inputs/jaxtpc_step_deposit (I,) str   (format 4)
 events/input          (n_events,) int32  row of inputs/ the event came from
 events/input_event    (n_events,) int64  its event index in that EDepSim file
 events/jaxtpc_entry   (n_events,) int64  its JAXTPC entry (entry_NNNNNN), -1 without
@@ -1944,7 +1964,7 @@ events/job_event      (n_events,) int64  its number within that job
 ```
 
 `event_id` is the same in the EDepSim file, the JAXTPC entries (their `event_id`
-attribute; sensor/hits/step_deposit in format 3) and here, so it pairs an event
+attribute; sensor/hits/step_deposit in format 4) and here, so it pairs an event
 across all of them. It is unique within the campaign whose stage 1 generated the
 events (dprod's `@origin_campaign`), not within a derived campaign's own name.
 `EventStoreV3.event_ids()` and `.event_sources()` return these columns.
@@ -2271,7 +2291,7 @@ run_pysupera reader=jaxtpc_wire io.layout=label io.output_path=/data/supera_wire
     reader.jaxtpc_step_deposit_path=/data/step_deposit/sim_wire_step_deposit_jaxtpc_wire_j000120-000121.h5
 ```
 
-(Format 3, as dprod's stage 3 runs it: the step files are per input, like the
+(Format 4, as dprod's stage 3 runs it: the step files are per input, like the
 mctruth files.)
 
 The events are written in input order; `events/input` says which input each

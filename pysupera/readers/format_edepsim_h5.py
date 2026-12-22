@@ -507,6 +507,19 @@ def _get_ancestor_id(parts: np.ndarray) -> np.ndarray:
     return roots
 
 
+def starts_at(p, vtx) -> bool:
+    """
+    Whether a particle starting at *p* starts at vertex *vtx*: ``x``, ``y``,
+    ``z`` [mm] and ``t`` [ns] each equal within ``np.isclose(atol=1e-4)``.
+    The test that makes a primary a vertex's (:func:`_get_interaction_id`);
+    :mod:`pysupera.nominal` asks it of a primary's first point.
+    """
+    return bool(np.isclose(p['x'], vtx['x'], atol=1e-4) and
+                np.isclose(p['y'], vtx['y'], atol=1e-4) and
+                np.isclose(p['z'], vtx['z'], atol=1e-4) and
+                np.isclose(p['t'], vtx['t'], atol=1e-4))
+
+
 def _get_interaction_id(parts: np.ndarray, verts: np.ndarray) -> np.ndarray:
     """
     Look up the interaction ID of every particle
@@ -543,10 +556,7 @@ def _get_interaction_id(parts: np.ndarray, verts: np.ndarray) -> np.ndarray:
     for index in ancestor_indices:
         p = parts[index]
         for vtx_row, vtx in enumerate(verts):
-            if np.isclose(p['x'], vtx['x'], atol=1e-4) and \
-               np.isclose(p['y'], vtx['y'], atol=1e-4) and \
-               np.isclose(p['z'], vtx['z'], atol=1e-4) and \
-               np.isclose(p['t'], vtx['t'], atol=1e-4):
+            if starts_at(p, vtx):
                 # Match found, do something
                 # The *row index* of the vertex, not its interaction_id
                 # field: this is what addresses the interactions table.

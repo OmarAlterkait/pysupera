@@ -36,7 +36,7 @@ threshold is read from the image rather than re-applied to summed hits,
 because a sum rebuilt from int16 shares lands on either side of 7 for cells
 right at it.
 
-A format 3 hits file stores entries on exactly the sensor's cells: on each,
+A format 4 hits file stores entries on exactly the sensor's cells: on each,
 the shares above ``hits_threshold`` and always the largest (JAXTPC
 ``production/save.py:select_hits``).  The mask then removes nothing, which
 :func:`check_cells_match` checks, and a cell's stored entries need not sum to
@@ -244,7 +244,7 @@ def decode_plane_hits(plane) -> dict:
     py = centre_py + plane['delta_py'][:n].astype(np.int32)
     pz = centre_pz + plane['delta_pz'][:n].astype(np.int32)
     tick = centre_t + plane['delta_times'][:n].astype(np.int32)
-    if 'charge' in plane:            # format 3: absolute, in the plane's units
+    if 'charge' in plane:            # format 4: absolute, in the plane's units
         charge = plane['charge'][:n].astype(np.float32)
     else:
         peak = np.repeat(plane['peak_charges'][:].astype(np.float32), sizes)
@@ -307,7 +307,7 @@ def check_cells_match(sensor_keys, py, pz, tick, where=""):
     Raise unless the hits' cells are exactly the sensor's cells.
 
     A *cell* is one pixel at one tick, ``(py, pz, tick)`` of one volume.  A
-    format 3 hits file stores an entry only on a cell of the sensor image and
+    format 4 hits file stores an entry only on a cell of the sensor image and
     at least one entry on every such cell (JAXTPC
     ``production/save.py:select_hits``), so the two sets must be equal.  Only
     the sets are compared: a cell's stored entries need not sum to its
@@ -327,7 +327,7 @@ def check_cells_match(sensor_keys, py, pz, tick, where=""):
         f"{where}: the hits and sensor files disagree about which cells "
         f"exist -- {only_hits:,} of {len(hit_keys):,} hit cells are not in "
         f"the sensor image and {only_sensor:,} of {len(sensor_keys):,} "
-        f"sensor cells have no hit.  A format 3 hits file stores entries on "
+        f"sensor cells have no hit.  A format 4 hits file stores entries on "
         f"exactly the sensor's cells; the two files are not from the same "
         f"JAXTPC run, or the selection rule changed.")
 

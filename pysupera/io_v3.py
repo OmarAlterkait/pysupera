@@ -47,7 +47,9 @@ Layout
                                            (-1 none) and pysupera.nominal
                                            status (0 ok, 1 outside every
                                            volume, 2 no position, 3 no
-                                           readout geometry)
+                                           readout geometry, 4 no step of its
+                                           own: a vertex at which no primary
+                                           is first seen)
     inter/offsets    (n_events+1,) int64   interaction rows per event
     inter/<col>      (K,)                  see _INTER
     inter/vertex_nominal (K, 3) float32,   4.3: the vertex x, y, z (from its
@@ -111,7 +113,8 @@ the original vertex row survives as ``vertex_id``.
 
 Nominal frame (4.3): ``*_nominal`` is where the readout puts a point,
 assuming the interaction at Geant4 ``t = 0``: ``x - drift_direction *
-drift_velocity * t + drift_direction * x_offset``, ``y`` and ``z`` unchanged
+drift_velocity * t + drift_direction * x_offset``, ``y`` and ``z`` unchanged,
+plus the drift shift space charge gave the step the point was made from
 (:mod:`pysupera.nominal`), the frame of the JAXTPC hits.  ``x_offset`` is
 where the image centres a deposit's charge relative to that, measured from
 the hits on the first event with enough groups (0.46 mm toward the anode on
@@ -135,7 +138,7 @@ _LE_CODE = _ST.kLEScatter.value
 #: 4.2.0: a particle id is its row within the event (4.1 and earlier: its
 #: index in the partitioner's full list, so not a row).
 #: 4.3.0: nominal-frame endpoints and vertices (pysupera.nominal); a JAXTPC
-#: format 3 step counts only if its own charge reached the window; a Michel
+#: format 4 step counts only if its own charge reached the window; a Michel
 #: or delta group's last point is its electron's (pysupera.kinematics).
 FORMAT_VERSION_V3 = "4.3.0"
 

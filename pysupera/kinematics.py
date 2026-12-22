@@ -18,7 +18,7 @@ instance unless the instance holds other non-LE fragments.  Below,
   (:func:`step_particles`), so a step follows its deposit through
   defragmentation, absorption and shower merging, as the points do.
 * Only *counted* steps are used: with JAXTPC, those the readout saw -- the
-  step's group left hits and, in format 3, the step's own charge reached a
+  step's group left hits and, in format 4, the step's own charge reached a
   readout plane inside the readout window (``step_deposit/in_window``), so a
   step whose charge arrived after the window closed is not a first or last
   point although its group is in the image
@@ -65,6 +65,9 @@ from .utils import InteractionType, PointFeature, SemanticType
 
 #: Columns made here, each (4,) per instance.
 INSTANCE_KINEMATICS_FIELDS = ("first_pos", "first_mom", "last_pos", "last_mom")
+#: Not columns: the event step row each endpoint was taken from (-1 none),
+#: whose drift shift :mod:`pysupera.nominal` gives the endpoint.
+INSTANCE_STEP_FIELDS = ("first_step", "last_step")
 
 _LE = SemanticType.kLEScatter
 _SHOWER = SemanticType.kShower.value
@@ -164,14 +167,17 @@ def instance_kinematics(inst_groups, particles, steps, step_owner, step_pid,
     -------
     dict
         ``{instance rep id: {name: (4,) float64}}`` for every name in
-        :data:`INSTANCE_KINEMATICS_FIELDS`, NaN where undefined.
+        :data:`INSTANCE_KINEMATICS_FIELDS`, NaN where undefined, and
+        ``{name: int}`` for :data:`INSTANCE_STEP_FIELDS`: the row in *steps*
+        of the step each endpoint was taken from, -1 where undefined.
     """
     by_id = {int(p.id): p for p in particles}
     g4_of_row = np.asarray(track_kin["geant4_trackid"], dtype=np.int64)
     mass_of_row = np.asarray(track_kin["mass"], dtype=np.float64)
     row_of_g4 = {int(t): k for k, t in enumerate(g4_of_row)}
     nan4 = lambda: np.full(4, np.nan)
-    out = {int(g.rep_id): {k: nan4() for k in INSTANCE_KINEMATICS_FIELDS}
+    out = {int(g.rep_id): dict({k: nan4() for k in INSTANCE_KINEMATICS_FIELDS},
+                               **{k: -1 for k in INSTANCE_STEP_FIELDS})
            for g in inst_groups}
     if not len(steps) or not inst_groups:
         return out
@@ -241,8 +247,10 @@ def instance_kinematics(inst_groups, particles, steps, step_owner, step_pid,
         rid = int(rid)
         o = out[rid]
         o["first_pos"], o["first_mom"] = f_pos[k], f_mom[k]
+        o["first_step"] = int(first[k])
         if sem_of[rid] != _SHOWER:
             o["last_pos"], o["last_mom"] = l_pos[k], l_mom[k]
+            o["last_step"] = int(last[k])
             continue
         rows = _pair_rows(by_id.get(rid), members_of[rid], by_id, row_of_g4)
         # Only when the shower's first counted step is the pair's: a pair
@@ -257,7 +265,7 @@ def instance_kinematics(inst_groups, particles, steps, step_owner, step_pid,
             continue
         rid = int(g.rep_id)
         o = out[rid]
-        o["last_pos"], o["last_mom"] = nan4(), nan4()
+        o["last_pos"], o["last_mom"], o["last_step"] = nan4(), nan4(), -1
         rep = by_id.get(rid)
         row = row_of_g4.get(int(getattr(rep, "geant4_id", rid))) if rep is not None else None
         if row is None or "parent_row" not in track_kin:
@@ -277,7 +285,7 @@ def instance_kinematics(inst_groups, particles, steps, step_owner, step_pid,
         mine = own[s] == row
         k = s[np.lexsort((s, mine, np.asarray(steps["t"], dtype=np.float64)[s]))[-1]]
         lp, lm = step_ends(steps, np.array([k]), mass_of_row[own[[k]]], 1.0)
-        o["last_pos"], o["last_mom"] = lp[0], lm[0]
+        o["last_pos"], o["last_mom"], o["last_step"] = lp[0], lm[0], int(k)
     return out
 
 

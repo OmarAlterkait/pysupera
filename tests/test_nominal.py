@@ -7,9 +7,9 @@ import pytest
 import yaml
 
 from pysupera.nominal import (DriftGeometry, NominalGeometryError, STATUS_NONFINITE,
-                              STATUS_NO_GEOMETRY, STATUS_OK, STATUS_OUTSIDE,
+                              STATUS_NO_GEOMETRY, STATUS_NO_STEP, STATUS_OK, STATUS_OUTSIDE,
                               add_nominal_columns, drift_geometry_from_config,
-                              nominal_position)
+                              nominal_position, vertex_steps)
 from pysupera.readers.pixel_hits import resolve_volume_geometry
 
 # the f3_10k detector: two volumes split at x = 0, anodes on the outer faces
@@ -101,6 +101,66 @@ def test_no_geometry():
     assert out.shape == (0, 3) and vol.shape == (0,) and st.shape == (0,)
 
 
+def test_shift_adds_to_the_offset():
+    import dataclasses
+    g = dataclasses.replace(geom(), x_offset_mm=0.5)
+    pts = [[-800., 1., 1., 0.], [100., 0., 0., 1000.], [100., 0., 0., 0.], [np.nan] * 4]
+    out, vol, st = nominal_position(pts, g, [[1., 2., 3.], [7., 8., 9.], [np.nan] * 3, [np.nan] * 3])
+    # x_offset is toward the anode: -x in volume 0, +x in volume 1
+    np.testing.assert_allclose(out[:2], [[-799.5, 3., 4.], [100. - 1.6 + .5 + 7., 8., 9.]], atol=1e-4)
+    assert st.tolist() == [STATUS_OK, STATUS_OK, STATUS_NO_STEP, STATUS_NONFINITE]
+    assert vol.tolist() == [0, 1, 1, -1] and np.isnan(out[2:]).all()
+
+
+def _vertex_event(first, parent, inter):
+    """Particle columns (ids are rows) and one interaction at (300, 0, 0) t = 2000."""
+    first = np.asarray(first, dtype=np.float64)
+    cols = {"parent_id": np.asarray(parent), "interaction_id": np.asarray(inter),
+            "first_pos": first, "last_pos": np.full(first.shape, np.nan)}
+    vtx = {"x": np.array([300.], np.float32), "y": np.zeros(1, np.float32),
+           "z": np.zeros(1, np.float32), "time": np.array([2000.], np.float32)}
+    return cols, vtx
+
+
+def test_vertex_takes_a_primarys_first_step_at_it():
+    at = [300., 0., 0., 2000.]
+    cols, vtx = _vertex_event([[310., 0., 0., 2001.],    # primary, first seen elsewhere
+                               at,                      # a secondary at the vertex: not a primary
+                               at, at],                 # two primaries starting there
+                              parent=[0, 0, 2, 3], inter=[0, 0, 0, 0])
+    assert vertex_steps(cols, vtx, [7, 8, 9, 5]).tolist() == [9]     # tie: smallest row
+    cols["first_pos"][3, 3] = 2000. - 5e-5                           # earlier, within the test
+    assert vertex_steps(cols, vtx, [7, 8, 9, 5]).tolist() == [5]
+
+
+def test_vertex_match_is_starts_at():
+    """The np.isclose(atol=1e-4) test that made the primary the vertex's."""
+    cols, vtx = _vertex_event([[300., 5e-5, 0., 2000.]], parent=[0], inter=[0])
+    assert vertex_steps(cols, vtx, [4]).tolist() == [4]
+    assert vertex_steps(cols, vtx, [-1]).tolist() == [-1]            # no first step
+    cols["first_pos"][0, 1] = 1e-3
+    assert vertex_steps(cols, vtx, [4]).tolist() == [-1]
+
+
+@pytest.mark.parametrize("sce", [False, True])
+def test_points_take_their_own_steps_shift(sce):
+    """Endpoints and vertex take their own step's shift; a vertex with no
+    primary first seen at it is NaN, with or without space charge."""
+    shift = np.array([[1., 2., 3.], [4., 5., 6.]]) if sce else None
+    s = shift if sce else np.zeros((2, 3))
+    cols, vtx = _vertex_event([[300., 0., 0., 2000.]], parent=[0], inter=[0])
+    cols["last_pos"][0] = [-400., 0., 0., 5000.]
+    steps = {"first_step": [1], "last_step": [0]}
+    add_nominal_columns(cols, vtx, geom(), steps, shift)
+    np.testing.assert_allclose(cols["first_pos_nominal"][0], [296.8, 0, 0] + s[1], atol=1e-4)
+    np.testing.assert_allclose(cols["last_pos_nominal"][0], [-392., 0, 0] + s[0], atol=1e-4)
+    np.testing.assert_allclose(vtx["vertex_nominal"][0], [296.8, 0, 0] + s[1], atol=1e-4)
+    cols["first_pos"][0, 0] = 310.
+    add_nominal_columns(cols, vtx, geom(), steps, shift)
+    assert vtx["vertex_status"].tolist() == [STATUS_NO_STEP] and vtx["vertex_volume"].tolist() == [1]
+    assert np.isnan(vtx["vertex_nominal"]).all() and cols["first_status"].tolist() == [STATUS_OK]
+
+
 def _config(tmp_path, **over):
     det = {"volumes": [
         {"id": v, "geometry": {"ranges": (RANGES[v] / 10).tolist(), "drift_direction": int(DDIR[v])},
@@ -125,10 +185,10 @@ def test_geometry_from_config(tmp_path):
     f.close()
 
 
-def test_include_sce_raises(tmp_path):
+def test_space_charge_needs_nothing_from_config(tmp_path):
+    """With space charge the geometry is the same; the drift is in the steps."""
     f, c = _config(tmp_path, include_sce=True)
-    with pytest.raises(NominalGeometryError, match="space charge"):
-        drift_geometry_from_config(c)
+    assert np.array_equal(drift_geometry_from_config(c).drift_direction, DDIR)
     f.close()
 
 
@@ -153,13 +213,14 @@ def test_file_disagreeing_with_itself_raises(tmp_path):
 
 
 def test_add_nominal_columns_each_endpoint_own_time():
-    first = np.array([[-500., 0., 0., 1000.], [np.nan] * 4])
+    first = np.array([[300., 0., 0., 2000.], [np.nan] * 4])
     last = np.array([[-400., 0., 0., 5000.], [600., 0., 0., 0.]])
-    cols = {"first_pos": first, "last_pos": last}
+    cols = {"parent_id": np.arange(2), "interaction_id": np.array([0, -1]),
+            "first_pos": first, "last_pos": last}
     inter = {"x": np.array([300.], np.float32), "y": np.zeros(1, np.float32),
              "z": np.zeros(1, np.float32), "time": np.array([2000.], np.float32)}
-    add_nominal_columns(cols, inter, geom())
-    np.testing.assert_allclose(cols["first_pos_nominal"][0], [-500. + 1.6, 0, 0], atol=1e-4)
+    add_nominal_columns(cols, inter, geom(), {"first_step": [0, -1], "last_step": [1, 2]})
+    np.testing.assert_allclose(cols["first_pos_nominal"][0], [300. - 3.2, 0, 0], atol=1e-4)
     np.testing.assert_allclose(cols["last_pos_nominal"][0], [-400. + 8.0, 0, 0], atol=1e-4)
     assert cols["first_status"].tolist() == [0, STATUS_NONFINITE]
     assert cols["last_volume"].tolist() == [0, 1]

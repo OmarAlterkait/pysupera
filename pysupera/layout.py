@@ -95,6 +95,9 @@ TRACK_KINEMATICS_COLUMNS = ("start_pos", "start_mom", "end_pos", "end_mom")
 INSTANCE_KINEMATICS_COLUMNS = ("first_pos", "first_mom", "last_pos",
                                "last_mom")
 
+#: Carried with those but not written: the step each endpoint was made from.
+from .kinematics import INSTANCE_STEP_FIELDS  # noqa: E402
+
 
 def fragment_le(particles, frag_groups):
     """
@@ -306,7 +309,7 @@ def _check_ranges(offsets, pos, frag_groups, inst_groups, is_le,
 
 def build_layout(particles, frag_groups, inst_groups, vertices=None,
                  keep=(), kinematics=None, inst_kinematics=None,
-                 frag_kinematics=None, drift_geometry=None):
+                 frag_kinematics=None, drift_geometry=None, step_shift=None):
     """
     Decide storage order, row selection and group ranges for one event.
 
@@ -351,6 +354,11 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
         ``last_pos_nominal``, ``vertex_nominal`` and their volume / status)
         are made with, from each endpoint's own 4-vector.  None (no readout:
         not a JAXTPC input) leaves them NaN with status ``no geometry``.
+    step_shift : ndarray (M, 3) or None
+        The drift shift (mm) JAXTPC applied to each of the event's steps: a
+        point takes that of the step it was made from (*inst_kinematics*'
+        and *frag_kinematics*' ``first_step`` / ``last_step``, which are not
+        written).  None: no space charge.
 
     Returns
     -------
@@ -524,6 +532,8 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
         for name in TRACK_KINEMATICS_COLUMNS:
             columns[name][hit] = np.asarray(kinematics[name],
                                             dtype=np.float64)[src[hit]]
+    endpoint_steps = {name: np.full(n_rows, -1, dtype=np.int64)
+                      for name in INSTANCE_STEP_FIELDS}
     # One set of columns for both levels: a row heading an instance holds
     # its instance's, any other fragment row its fragment's.  An instance's
     # head fragment is the whole instance unless the instance holds other
@@ -539,6 +549,10 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
             continue
         for name in INSTANCE_KINEMATICS_COLUMNS:
             columns[name][k] = ik[name]
+        # Not columns: the step each endpoint was made from, whose drift
+        # shift places it in the readout's frame (pysupera.nominal).
+        for name in INSTANCE_STEP_FIELDS:
+            endpoint_steps[name][k] = ik.get(name, -1)
     # The instance a fragment belongs to, stated rather than left to be
     # inferred from where its points sit: hit_labels names fragments and
     # instances, and a reader should not need the point ranges to join them.
@@ -674,7 +688,8 @@ def build_layout(particles, frag_groups, inst_groups, vertices=None,
             dtype=np.int32, count=len(v))
 
     from .nominal import add_nominal_columns
-    add_nominal_columns(columns, interactions, drift_geometry)
+    add_nominal_columns(columns, interactions, drift_geometry, endpoint_steps,
+                        step_shift)
 
     return EventLayout(order, rows, pc_offsets, columns, int(pc_offsets[-1]),
                        interactions, row_of=row_index)
