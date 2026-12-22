@@ -395,6 +395,8 @@ class TestInstanceKinematics:
         assert out["first_pos"][2] == pytest.approx(0.5)     # 1 - dx/2
         assert out["last_pos"][2] == pytest.approx(3.5)      # not the blob
         assert out["last_mom"][2] == pytest.approx(280)
+        # the steps the endpoints were made from, for the nominal frame
+        assert (out["first_step"], out["last_step"]) == (0, 2)
 
     def test_an_le_only_instance_uses_all_its_steps(self):
         blob = make_particle(0, PT_COMPTON, pdg=11, n_pts=2)
@@ -434,6 +436,7 @@ class TestInstanceKinematics:
         np.testing.assert_allclose(out["first_mom"], [0, 0, 9, 9.5])
         assert out["first_pos"][2] == pytest.approx(9.5)
         assert np.isnan(out["last_pos"]).all() and np.isnan(out["last_mom"]).all()
+        assert out["first_step"] == 0 and out["last_step"] == -1
 
     def test_a_low_energy_pair_still_starts_the_shower(self):
         parts, steps, kin, g = self.shower()
@@ -506,11 +509,13 @@ class TestMichelEndsWithItsElectron:
         out = self.kin()
         assert out["last_pos"][2] == pytest.approx(3.5)      # the e+'s end
         assert out["last_mom"][2] == pytest.approx(10)
+        assert out["last_step"] == 2                         # and its step, not the photon's
         assert out["first_pos"][2] == pytest.approx(0.5)     # first unchanged
 
     def test_a_later_knock_on_is(self):
         out = self.kin(knock_t=3.5)
         assert out["last_pos"][2] == pytest.approx(3.0)      # 2.5 + dx/2
+        assert out["last_step"] == 3
 
     def test_a_tie_goes_to_the_electron(self):
         out = self.kin(knock_t=3.0)                        # float32-equal times
@@ -519,6 +524,7 @@ class TestMichelEndsWithItsElectron:
     def test_no_counted_electron_step_leaves_no_last_point(self):
         out = self.kin(steps_counted=np.array([False, False, False, False, True, True]))
         assert np.isnan(out["last_pos"]).all() and np.isnan(out["last_mom"]).all()
+        assert out["last_step"] == -1
 
     def test_the_line_stops_at_a_photon(self):
         from pysupera.kinematics import _charged_line

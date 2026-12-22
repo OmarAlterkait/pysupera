@@ -1147,14 +1147,26 @@ to be where the image puts the particle. `first_pos_nominal`,
 ([`pysupera.nominal`](pysupera/nominal.py)):
 
 ```
-x_nominal = x − drift_direction · v · t + drift_direction · x_offset
-y_nominal = y,   z_nominal = z
+x_nominal = x − drift_direction · v · t + drift_direction · x_offset + shift_x
+y_nominal = y + shift_y,   z_nominal = z + shift_z
 ```
 
 with `t` the point's own Geant4 time and the volume the one holding the true
 position (JAXTPC's half-open ranges). Each endpoint is moved with its volume's
 drift direction, so a cathode-crossing particle's first and last points land
 on the two pieces the image shows.
+
+**`shift` is what space charge did to the point's own step** (0 without it).
+JAXTPC records per step where its drift put the charge minus where the nominal
+drift would (`step_deposit/drift_shift`), and a point takes that of the step it
+was made from: for `first_pos` / `last_pos`, the earliest or latest step above.
+A vertex is where its primaries start (a primary is the vertex's when its x, y,
+z, t equal the vertex's within `np.isclose(atol=1e-4)`), so it takes the first
+step of a primary whose `first_pos` passes that same test — the earliest, then
+the smallest row, if several do. If none does (only neutral primaries, or
+charged ones the readout first saw elsewhere), nothing in the image was made at
+the vertex: `vertex_nominal` is NaN with status 4, with or without space
+charge.
 
 **`x_offset` is measured, not assumed.** A hit's x comes from its tick index,
 and the charge a deposit leaves is centred about half a tick from its arrival
@@ -1176,13 +1188,15 @@ half a tick off.
 The rest of the geometry comes from the hits file's `config`
 (`volume_ranges`, `drift_direction`, `velocity_cm_us`); a stated
 `pixel_pitch_mm`, `pixel_drift_direction` or `drift_velocity_mm_us` that
-disagrees with it stops the run. **Space charge is not supported**: a file
-simulated with `include_sce` is refused, since its distortion moves the
-transverse position too and needs the map JAXTPC applied.
+disagrees with it stops the run. A file
+simulated with space charge (`include_sce`) but without `drift_shift` is
+refused. With it, the shift is added to the deposits before `x_offset` is
+measured, so space charge enters neither the offset nor the transverse check.
 
 `*_status`: 0 ok; 1 the true position is in no volume; 2 no position (no
 point at all, such as a shower's last); 3 no readout geometry (plain EDepSim,
-pre-format-3 JAXTPC, or before the offset is measured). The nominal columns
+pre-format-3 JAXTPC, or before the offset is measured); 4 a vertex at which no
+primary is first seen. The nominal columns
 are NaN unless the status is 0. `*_volume` is the volume, -1 for none.
 
 ### Interaction columns

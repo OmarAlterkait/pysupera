@@ -270,17 +270,35 @@ class HitsFile:
 
     def deposit_fields(self, key):
         """
-        Per volume, ``{'charge', 'in_window'}`` of its step rows, aligned
-        with :meth:`volumes`: the charge after recombination (electrons,
-        before drift) and the readout-window bits (bit p: the charge reaches
-        plane p inside the window).
+        Per volume, ``{'charge', 'in_window', 'drift_shift'}`` of its step
+        rows, aligned with :meth:`volumes`: the charge after recombination
+        (electrons, before drift), the readout-window bits (bit p: the charge
+        reaches plane p inside the window) and the drift shift (N, 3) mm,
+        where the simulator's drift put the charge minus where the nominal
+        drift would (space charge; 0 without it).  ``drift_shift`` is None in
+        a file written before JAXTPC recorded it; with space charge
+        (``include_sce``) such a file is refused, since nothing in it says
+        where the charge went.
         """
+        sce = bool(self._hits['config'].attrs.get('include_sce', False))
         e = self._pre[key]
         out = []
         for v, (_, _, o) in enumerate(self._volume_rows(key)):
             g = e[f'volume_{v}']
+            shift = None
+            if 'drift_shift' in g:
+                shift = g['drift_shift'][()].astype(np.float32)
+                if shift.shape != (len(o), 3):
+                    raise ValueError(f"{g.name}: drift_shift {shift.shape} for {len(o)} rows")
+                shift = shift[o]
+            elif sce and len(o):
+                raise ValueError(
+                    f"{g.name}: simulated with space charge (include_sce) but "
+                    f"has no drift_shift, so the label points cannot be put "
+                    f"where their charge went")
             out.append({'charge': g['charge'][()].astype(np.float32)[o],
-                        'in_window': g['in_window'][()].astype(np.uint8)[o]})
+                        'in_window': g['in_window'][()].astype(np.uint8)[o],
+                        'drift_shift': shift})
         return out
 
     def _materialise(self, key):

@@ -170,6 +170,7 @@ def test_materialise_maps_plane_local_hits(tmp_path):
         v['group'] = grp.astype('u2')
         v['charge'] = frow[o].astype('f4')                    # each row's own file row
         v['in_window'] = (frow[o] % 2).astype('u1')
+        v['drift_shift'] = np.repeat(frow[o].astype('f4')[:, None], 3, 1)
         v.attrs['n_groups'] = 2
     with h5py.File(hp, 'w') as f:
         f.create_group('config').attrs.update(format_version=4, readout_type='wire')
@@ -185,9 +186,25 @@ def test_materialise_maps_plane_local_hits(tmp_path):
     dep, = hf.deposit_fields('entry_000000')                 # aligned with volumes()
     assert dep['charge'].tolist() == frow.tolist()
     assert dep['in_window'].tolist() == (frow % 2).tolist()
+    assert dep['drift_shift'].tolist() == np.repeat(frow[:, None], 3, 1).tolist()
     vg = hf['entry_000000']['volume_0']
     assert vg['group_to_track'][()].tolist() == [0, 2, 0]    # group 1: track 2, group 2: track 0
     assert vg['U']['group_ids'][()].tolist() == [1, 2]
+    hf.close()
+
+    # a file from before drift_shift: none, unless it had space charge
+    with h5py.File(sd, 'a') as f:
+        del f['entry_000000/volume_0/drift_shift']
+    hf = HitsFile(hp, sd, tf)
+    hf.event_of = {'entry_000000': 0}
+    assert hf.deposit_fields('entry_000000')[0]['drift_shift'] is None
+    hf.close()
+    with h5py.File(hp, 'a') as f:
+        f['config'].attrs['include_sce'] = True
+    hf = HitsFile(hp, sd, tf)
+    hf.event_of = {'entry_000000': 0}
+    with pytest.raises(ValueError, match='drift_shift'):
+        hf.deposit_fields('entry_000000')
     hf.close()
     tf.close()
 

@@ -800,7 +800,8 @@ def main(cfg: DictConfig) -> None:
                                        kinematics=_tk,
                                        inst_kinematics=_inst_kin,
                                        frag_kinematics=_frag_kin,
-                                       drift_geometry=getattr(store, 'drift_geometry', None))
+                                       drift_geometry=getattr(store, 'drift_geometry', None),
+                                       step_shift=getattr(store, 'last_step_shift', None))
                 writer.append_event(_layout, entry=_in_idx)
                 _dg = getattr(store, 'drift_geometry', None)
                 if _dg is not None:

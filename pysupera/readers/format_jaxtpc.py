@@ -626,6 +626,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         self.kinematics_steps = "visible"
         self.last_kinematics = None
         self.last_steps = None
+        self.last_step_shift = None
 
         self._edepsim_path = edepsim_path
         self._seg_path     = seg_path
@@ -853,6 +854,9 @@ class JaxtpcHDF5Reader(EventReaderBase):
             counted=self._visible_steps(steps, event_key, seg_volumes),
             group=self._step_groups(steps, event_key, seg_volumes,
                                     self.last_group_volume_offsets))
+        #: Per step, JAXTPC's drift shift (mm), which its label points take
+        #: (pysupera.nominal); None when the input records none.
+        self.last_step_shift = self._step_shift(steps, event_key)
 
         _particles = Particle.from_flat_arrays(
             ids                 = _ids,
@@ -1191,6 +1195,25 @@ class JaxtpcHDF5Reader(EventReaderBase):
             seen &= in_window
         return seen
 
+    def _step_shift(self, steps, event_key):
+        """
+        Per EDepSim step (the rows of :attr:`last_steps`), the drift shift
+        JAXTPC applied to its charge (step_deposit ``drift_shift``, mm): (M, 3)
+        float64, NaN for a step outside every volume.  None when the input
+        records none, which only an input without space charge may.
+        """
+        if not self._format4:
+            return None
+        shift = None
+        for (rows, _g), dep in zip(self._inst_file.volumes(event_key),
+                                   self._inst_file.deposit_fields(event_key)):
+            if dep['drift_shift'] is None:
+                continue
+            if shift is None:
+                shift = np.full((len(steps), 3), np.nan)
+            shift[rows] = dep['drift_shift']
+        return shift
+
     def _step_owner(self, steps, parts):
         """Per EDepSim step, the row of *parts* that made it; -1 for none."""
         if 'track_id' not in (steps.dtype.names or ()):
@@ -1352,7 +1375,9 @@ class JaxtpcHDF5Reader(EventReaderBase):
 
         The pairing every geometry question is answered from -- a group has
         both a place in the readout and a place in the detector, and the two
-        are the same place.
+        are the same place.  The place in the detector is where the drift
+        took the charge (``readout_positions_mm``: with space charge, not
+        where it was deposited).
         """
         ev = self._inst_file[event_key]
         vol_key = f'volume_{v}'
@@ -1371,7 +1396,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         n = int(seg_vol.get('n_actual', 0) or 0)
         key = next((k for k in _SEG_TO_GROUP_KEYS if k in vg), None)
         d2g = vg[key][:n].astype(np.int64)
-        pos = seg_vol.get('positions_mm')
+        pos = seg_vol.get('readout_positions_mm')
         cent = np.zeros((n_groups, 3), dtype=np.float64)
         safe = np.where(counts > 0, counts, 1).astype(np.float64)
         for i in range(3):
@@ -1560,7 +1585,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
                     'hit_xyz': np.stack([hx, hy, hz], 1),
                     'hit_charge': hits['charge'],
                     'hit_group': hits['group'],
-                    'dep_xyz': seg_vol['positions_mm'],
+                    'dep_xyz': seg_vol['readout_positions_mm'],
                     'dep_t_ns': np.asarray(seg_vol['t0_us'], np.float64) * 1e3,
                     'dep_charge': seg_vol['charge'],
                     'dep_in_window': seg_vol['in_window'] != 0,
@@ -1659,7 +1684,8 @@ class JaxtpcHDF5Reader(EventReaderBase):
 
         Returns a list of dicts analogous to those produced by
         ``production.load.load_event_seg``, each containing at minimum:
-        ``positions_mm`` (N,3), ``de`` (N,), ``dx`` (N,), ``t0_us`` (N,),
+        ``positions_mm`` (N,3), ``readout_positions_mm`` (N,3; those plus
+        JAXTPC's drift shift), ``de`` (N,), ``dx`` (N,), ``t0_us`` (N,),
         ``charge`` (N,), and ``n_actual`` (int).  Volumes with no segments
         return ``{'n_actual': 0}``.
         """
@@ -1669,8 +1695,13 @@ class JaxtpcHDF5Reader(EventReaderBase):
             for (rows, g), dep in zip(self._inst_file.volumes(event_key),
                                       self._inst_file.deposit_fields(event_key)):
                 st = steps[rows]
+                pos = np.stack([st['x'], st['y'], st['z']], 1)
+                shift = dep['drift_shift']
                 out.append({
-                    'positions_mm': np.stack([st['x'], st['y'], st['z']], 1),
+                    'positions_mm': pos,
+                    # where the drift took the charge (space charge)
+                    'readout_positions_mm': pos if shift is None
+                    else pos.astype(np.float64) + shift,
                     'de': st['de'].astype(np.float32),
                     'dx': st['dx'].astype(np.float32),
                     't0_us': st['t'] / np.float32(1000.0),
@@ -1745,6 +1776,8 @@ class JaxtpcHDF5Reader(EventReaderBase):
 
             volumes.append({
                 'positions_mm': positions_mm,              # (N, 3)
+                # a seg file records no drift shift
+                'readout_positions_mm': positions_mm,
                 'de':           vg['de'][:].astype(np.float32),
                 'dx':           vg['dx'][:].astype(np.float32),
                 't0_us':        vg['t0_us'][:].astype(np.float32),

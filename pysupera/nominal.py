@@ -9,8 +9,26 @@ interaction happened at Geant4 ``t = 0``.  A point at true ``(x, y, z)`` made
 at time ``t`` arrives ``t`` later than that assumption says, so the readout
 places it ``drift_velocity * t`` further from the anode::
 
-    x_nominal = x - drift_direction * drift_velocity * t + drift_direction * x_offset
-    y_nominal = y,  z_nominal = z
+    x_nominal = x - drift_direction * drift_velocity * t + drift_direction * x_offset + shift_x
+    y_nominal = y + shift_y,  z_nominal = z + shift_z
+
+``shift`` is what space charge did to the charge of the step the point was
+made from: step_deposit ``drift_shift`` (mm), which JAXTPC records per step
+from the drift it simulated (the change of the drift time as an x shift, and
+the transverse displacement); 0 without space charge.  pysupera has already
+decided which step that is:
+
+* ``first_pos`` / ``last_pos`` are the start of a group's earliest counted
+  step and the end of its latest (or of a Michel / delta electron's own
+  latest): :func:`pysupera.kinematics.instance_kinematics` returns those
+  steps' rows with them.
+* A vertex is where its primaries start: a primary is the vertex's when it
+  starts at the vertex's x, y, z, t
+  (:func:`~pysupera.readers.format_edepsim_h5.starts_at`).  So the vertex
+  takes the first step of a primary whose ``first_pos`` passes that same test
+  (:func:`vertex_steps`).  When none does -- only neutral primaries, or
+  charged ones the readout first saw elsewhere -- nothing in the image was
+  made at the vertex, and it is NaN with :data:`STATUS_NO_STEP`.
 
 ``x_offset`` is where the image actually centres a deposit's charge, relative
 to that formula, measured from the data (:func:`measure_drift_offset`).  The
@@ -34,15 +52,16 @@ the charge centroid of its own hits as ``to_xyz`` places them (and as
 The offset is measured once per input, on its first event with at least
 :data:`OFFSET_MIN_GROUPS` usable groups, and recorded with the geometry in
 the output's ``nominal_geometry`` attribute.  Until then the reader reports
-no geometry, so no row is ever given a point without it (status 3).
+no geometry, so no row is ever given a point without it (status 3).  The
+deposits enter with their drift shift added, so space charge does not leak
+into the offset or into the transverse check.
 
 The volume is the one holding the *true* position, with JAXTPC's rule
 (``tools/loader.py``): half-open ``[min, max)`` ranges on every axis.
 
-Space charge is not modelled: with it the arrival time and the transverse
-position both move, and the map JAXTPC applied would be needed.  A JAXTPC
-file with ``include_sce`` set is therefore refused rather than labelled
-wrongly (:func:`drift_geometry_from_config`).
+A file simulated with space charge (``include_sce``) that records no
+``drift_shift`` is refused rather than labelled wrongly
+(:meth:`pysupera.readers.format4.HitsFile.deposit_fields`).
 """
 
 from __future__ import annotations
@@ -60,6 +79,9 @@ STATUS_OUTSIDE = 1
 STATUS_NONFINITE = 2
 #: the input has no readout geometry (not a JAXTPC run)
 STATUS_NO_GEOMETRY = 3
+#: the point has no step of its own, so no charge says where the readout put
+#: it (a vertex at which no primary is first seen)
+STATUS_NO_STEP = 4
 
 
 class NominalGeometryError(ValueError):
@@ -115,7 +137,7 @@ class DriftGeometry:
         return out
 
 
-def nominal_position(xyzt, geom: DriftGeometry | None):
+def nominal_position(xyzt, geom: DriftGeometry | None, shift=None):
     """
     ``(x, y, z, t)`` in mm and ns -> the nominal drift frame.
 
@@ -127,6 +149,10 @@ def nominal_position(xyzt, geom: DriftGeometry | None):
     geom : DriftGeometry or None
         None for an input with no readout geometry: every row gets
         :data:`STATUS_NO_GEOMETRY`.
+    shift : array_like, (N, 3), or None
+        Per point, the drift shift (mm) of the step it was made from; a NaN
+        row has no step and gets :data:`STATUS_NO_STEP`.  None: no space
+        charge, no shift.
 
     Returns
     -------
@@ -148,15 +174,55 @@ def nominal_position(xyzt, geom: DriftGeometry | None):
     vol[fin] = geom.volume_of(a[fin, :3])
     status[fin & (vol < 0)] = STATUS_OUTSIDE
     ok = fin & (vol >= 0)
-    status[ok] = STATUS_OK
     volume[ok] = vol[ok]
+    if shift is not None:
+        shift = np.asarray(shift, dtype=np.float64).reshape(-1, 3)
+        if len(shift) != n:
+            raise NominalGeometryError(f"{n} points, {len(shift)} drift shifts")
+        has = np.all(np.isfinite(shift), axis=1)
+        status[ok & ~has] = STATUS_NO_STEP
+        ok &= has
+    status[ok] = STATUS_OK
     v_mm_ns = geom.velocity_mm_us * 1e-3
     d = geom.drift_direction[vol[ok]].astype(np.float64)
     out = a[ok, :3].copy()
     out[:, 0] -= d * v_mm_ns * a[ok, 3]
     out[:, 0] += d * geom.x_offset_mm
+    if shift is not None:
+        out += shift[ok]
     xyz[ok] = out
     return xyz, volume, status
+
+
+def vertex_steps(columns, interactions, first_step):
+    """
+    Per interaction, the step its vertex is placed by: the first step of a
+    primary of it whose ``first_pos`` is the vertex, by the test that made it
+    the vertex's primary
+    (:func:`~pysupera.readers.format_edepsim_h5.starts_at`); -1 for none.
+    A tie (primaries starting together) goes to the earliest ``first_pos``
+    time, then the smallest row.
+
+    ``columns`` are the event's particle columns with ids already rows
+    (``parent_id``, ``interaction_id``, ``first_pos``); ``first_step`` is each
+    row's first step (-1 none).
+    """
+    from .readers.format_edepsim_h5 import starts_at
+    out = np.full(len(interactions["x"]), -1, dtype=np.int64)
+    first_step = np.asarray(first_step, dtype=np.int64)
+    if not len(out) or not len(first_step):
+        return out
+    iid = np.asarray(columns["interaction_id"])
+    fp = np.asarray(columns["first_pos"], dtype=np.float64)
+    prim = np.flatnonzero((np.asarray(columns["parent_id"]) == np.arange(len(fp)))
+                          & (first_step >= 0) & (iid >= 0))
+    for r in prim[np.lexsort((prim, fp[prim, 3]))]:
+        k = int(iid[r])
+        if out[k] < 0 and starts_at(
+                dict(zip("xyzt", fp[r])),
+                {c: interactions[n][k] for c, n in zip("xyzt", ("x", "y", "z", "time"))}):
+            out[k] = first_step[r]
+    return out
 
 
 def _attr(cfg, name):
@@ -176,19 +242,11 @@ def drift_geometry_from_config(cfg, *, pixel_pitch_mm=None,
     well (``pixel_pitch_mm``, ``pixel_drift_direction``,
     ``drift_velocity_mm_us``) must agree with it, or this raises: the
     nominal endpoints and the hits' positions would otherwise come from two
-    different detectors.  Also raises on a file simulated with space charge
-    (see the module docstring), and when the file's own statements of the
+    different detectors.  Also raises when the file's own statements of the
     geometry disagree with each other.
     """
     import yaml
 
-    if bool(cfg.attrs.get("include_sce", False)):
-        raise NominalGeometryError(
-            "the JAXTPC input was simulated with space charge (config "
-            "include_sce=True).  Nominal-frame endpoints then need the "
-            "space-charge map JAXTPC applied, which its output does not "
-            "record yet; refusing rather than writing endpoints off their "
-            "hits.")
     if "volume_ranges" not in cfg:
         raise NominalGeometryError("JAXTPC config has no volume_ranges")
     ranges = np.asarray(cfg["volume_ranges"][()], dtype=np.float64)
@@ -249,12 +307,13 @@ def drift_geometry_from_config(cfg, *, pixel_pitch_mm=None,
     return DriftGeometry(ranges, ddir, vel)
 
 
-#: particles/ columns this module fills, from first_pos / last_pos
-PARTICLE_NOMINAL = (("first_pos", "first_pos_nominal", "first_volume", "first_status"),
-                    ("last_pos", "last_pos_nominal", "last_volume", "last_status"))
+#: particles/ columns this module fills, from first_pos / last_pos and the
+#: step each was made from
+PARTICLE_NOMINAL = (("first_pos", "first_step", "first_pos_nominal", "first_volume", "first_status"),
+                    ("last_pos", "last_step", "last_pos_nominal", "last_volume", "last_status"))
 
 
-def add_nominal_columns(columns, interactions, geom):
+def add_nominal_columns(columns, interactions, geom, steps=None, step_shift=None):
     """
     Fill the nominal-frame columns of one event's layout, in place.
 
@@ -262,16 +321,33 @@ def add_nominal_columns(columns, interactions, geom):
     float32 and ``first|last_volume`` / ``first|last_status`` int8, from the
     ``first_pos`` / ``last_pos`` 4-vectors (each endpoint with its own time).
     ``interactions`` gets ``vertex_nominal``, ``vertex_volume`` and
-    ``vertex_status`` from its ``x, y, z, time``.
+    ``vertex_status`` from its ``x, y, z, time`` and the step of
+    :func:`vertex_steps`.
+
+    ``steps`` is ``{"first_step": (n,) int, "last_step": (n,) int}``, the row
+    of the step each endpoint was made from (-1 none; None: none at all), and
+    ``step_shift`` (M, 3) the drift shift of the event's steps, None without
+    space charge.
     """
-    for src, pos, vol, st in PARTICLE_NOMINAL:
-        columns[pos], columns[vol], columns[st] = nominal_position(columns[src], geom)
+    n = len(columns["first_pos"])
+    steps = {k: np.asarray((steps or {}).get(k, np.full(n, -1)), dtype=np.int64)
+             for k in ("first_step", "last_step")}
+
+    def shift_of(step):
+        out = np.full((len(step), 3), np.nan)
+        out[step >= 0] = 0.0 if step_shift is None else np.asarray(step_shift)[step[step >= 0]]
+        return out
+
+    for src, stp, pos, vol, st in PARTICLE_NOMINAL:
+        columns[pos], columns[vol], columns[st] = nominal_position(
+            columns[src], geom, None if step_shift is None else shift_of(steps[stp]))
     if interactions is not None and "x" in interactions:
         v = np.stack([np.asarray(interactions[c], dtype=np.float64)
                       for c in ("x", "y", "z", "time")], 1) \
             if len(interactions["x"]) else np.zeros((0, 4))
         (interactions["vertex_nominal"], interactions["vertex_volume"],
-         interactions["vertex_status"]) = nominal_position(v, geom)
+         interactions["vertex_status"]) = nominal_position(
+            v, geom, shift_of(vertex_steps(columns, interactions, steps["first_step"])))
 
 
 #: Groups a drift-offset measurement needs before it is trusted.
@@ -302,7 +378,7 @@ def measure_drift_offset(volumes, geom: DriftGeometry):
     volumes : list of dict
         Per volume: ``volume`` (index), ``hit_xyz`` (H, 3) mm and
         ``hit_charge`` (H,) and ``hit_group`` (H,) of its hits, and
-        ``dep_xyz`` (N, 3) mm, ``dep_t_ns`` (N,), ``dep_charge`` (N,),
+        ``dep_xyz`` (N, 3) mm (drift shift included), ``dep_t_ns`` (N,), ``dep_charge`` (N,),
         ``dep_in_window`` (N,) bool and ``dep_group`` (N,) of its deposits.
         Group numbers are the volume's own.
     geom : DriftGeometry
