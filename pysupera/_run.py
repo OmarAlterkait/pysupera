@@ -804,13 +804,12 @@ def main(cfg: DictConfig) -> None:
                 writer.append_event(_layout, entry=_in_idx)
                 _dg = getattr(store, 'drift_geometry', None)
                 if _dg is not None:
-                    _nominal_geoms.setdefault(
-                        int(getattr(store, 'last_input', None) or 0), dict(
-                            ranges_mm=_dg.ranges_mm.tolist(),
-                            drift_direction=_dg.drift_direction.tolist(),
-                            velocity_mm_us=_dg.velocity_mm_us,
-                            x_offset_mm=_dg.x_offset_mm,
-                            x_offset_measured=getattr(store, 'drift_offset', None)))
+                    # hit_residual: None until an event has enough groups
+                    _nominal_geoms[int(getattr(store, 'last_input', None) or 0)] = dict(
+                        ranges_mm=_dg.ranges_mm.tolist(),
+                        drift_direction=_dg.drift_direction.tolist(),
+                        velocity_mm_us=_dg.velocity_mm_us,
+                        hit_residual=getattr(store, 'drift_residual', None))
                 # ── Voxel mapping ──────────────────────────────────────────
                 # Built from the final particle list, so split particles carry
                 # their own share of the mapping and dropped ones contribute
@@ -890,12 +889,12 @@ def main(cfg: DictConfig) -> None:
                 writer.set_meta({'nominal_geometry': _json.dumps(
                     [_nominal_geoms.get(i) for i in range(max(_nominal_geoms) + 1)])})
                 for _i, _g in sorted(_nominal_geoms.items()):
-                    _m = _g.get('x_offset_measured')
+                    _m = _g['hit_residual']
                     if _m:
-                        print(f"[run] drift offset (input {_i}): "
-                              f"{_m['x_offset_mm']:+.3f} mm toward the anode, "
-                              f"sd {_m['sd_mm']:.3f} mm, y/z bias "
-                              f"{_m['y_bias_mm']:+.3f}/{_m['z_bias_mm']:+.3f} mm, "
+                        print(f"[run] hits vs nominal deposits (input {_i}): "
+                              f"{_m['drift_mm']:+.3f} mm toward the anode, "
+                              f"sd {_m['sd_mm']:.3f} mm, y/z "
+                              f"{_m['y_mm']:+.3f}/{_m['z_mm']:+.3f} mm, "
                               f"{_m['n_groups']:,} groups of {_m['event']}")
             writer.write_event_sources(_sources)
             writer.write_issues(_issues)

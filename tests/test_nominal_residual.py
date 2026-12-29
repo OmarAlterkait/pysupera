@@ -1,5 +1,5 @@
 """
-The drift offset of the nominal frame (pysupera.nominal), and the format 3
+Hits against the nominal frame (pysupera.nominal), and the format 3
 first/last-step rules, on synthetic data and on the f3_10k pixel batch.
 """
 import os
@@ -9,25 +9,31 @@ import numpy as np
 import pytest
 
 from pysupera.nominal import (DriftGeometry, NominalGeometryError,
-                              OFFSET_MIN_GROUPS, OFFSET_MIN_HITS,
-                              measure_drift_offset, nominal_position)
+                              RESIDUAL_MIN_GROUPS, RESIDUAL_MIN_HITS,
+                              measure_drift_residual, nominal_position)
 
 
-def geom(offset=0.0):
+def geom():
     return DriftGeometry(ranges_mm=np.array([[[-100, 0], [-50, 50], [-50, 50]],
                                              [[0, 100], [-50, 50], [-50, 50]]], float),
-                         drift_direction=np.array([-1, 1]), velocity_mm_us=1.6,
-                         x_offset_mm=offset)
+                         drift_direction=np.array([-1, 1]), velocity_mm_us=1.6)
 
 
-def test_the_offset_moves_x_toward_each_volumes_anode():
-    pts = np.array([[-40.0, 1, 2, 100.0], [40.0, 1, 2, 100.0]])
-    base, _, _ = nominal_position(pts, geom(0.0))
-    moved, _, st = nominal_position(pts, geom(0.5))
-    assert st.tolist() == [0, 0]
-    # volume 0 drifts to x_min, volume 1 to x_max: toward the anode is -x, +x
-    np.testing.assert_allclose(moved[:, 0] - base[:, 0], [-0.5, 0.5], atol=1e-6)
-    np.testing.assert_array_equal(moved[:, 1:], base[:, 1:])
+def test_a_hit_and_its_deposit_meet_at_the_bin_centre():
+    """A deposit arriving mid-tick is drawn exactly on its nominal point."""
+    from pysupera.readers.pixel_hits import VolumePixelGeometry
+    g = geom()
+    for v, (d, anode) in enumerate(((-1, -100.0), (1, 100.0))):
+        px = VolumePixelGeometry(
+            y_min_mm=-50.0, z_min_mm=-50.0, x_min_mm=-100.0 + 100 * v, x_max_mm=100.0 * v,
+            drift_direction=d, pitch_mm=4.0, drift_velocity_mm_us=1.6, time_step_us=0.5,
+            reference_tick=10.0)
+        x, t_us = anode - d * 30.0, 7.0
+        arrival = 10.0 + (30.0 / 1.6 + t_us) / 0.5            # continuous tick
+        shift = np.floor(arrival) + 0.5 - arrival             # to the centre of its bin
+        hit_x = px.to_xyz([0], [0], [np.floor(arrival)])[0][0]
+        nom, _, _ = nominal_position([[x, 0, 0, t_us * 1e3]], g)
+        assert hit_x == pytest.approx(nom[0, 0] - d * shift * 0.8, abs=1e-4)
 
 
 def _synthetic(n_groups, offset, y_bias=0.0, seed=0):
@@ -48,7 +54,7 @@ def _synthetic(n_groups, offset, y_bias=0.0, seed=0):
             centre = (app * q[:, None]).sum(0) / q.sum()
             centre[0] += d * offset
             centre[1] += y_bias
-            h = centre + rng.normal(0, 0.5, (OFFSET_MIN_HITS + 5, 3))
+            h = centre + rng.normal(0, 0.5, (RESIDUAL_MIN_HITS + 5, 3))
             h -= h.mean(0) - centre          # unweighted mean exactly at centre
             dep_xyz.append(p); dep_t.append(t); dep_q.append(q); dep_g.append(np.full(5, k))
             hx.append(h); hq.append(np.ones(len(h))); hg.append(np.full(len(h), k))
@@ -61,30 +67,36 @@ def _synthetic(n_groups, offset, y_bias=0.0, seed=0):
     return vols, g
 
 
-def test_measure_drift_offset_recovers_a_known_offset():
-    vols, g = _synthetic(OFFSET_MIN_GROUPS, 0.457)
-    m = measure_drift_offset(vols, g)
-    assert m["x_offset_mm"] == pytest.approx(0.457, abs=1e-6)
-    assert m["n_groups"] == 2 * OFFSET_MIN_GROUPS
-    assert abs(m["y_bias_mm"]) < 1e-9 and abs(m["z_bias_mm"]) < 1e-9
+def test_measure_drift_residual_recovers_a_known_shift():
+    vols, g = _synthetic(RESIDUAL_MIN_GROUPS, 0.057)
+    m = measure_drift_residual(vols, g)
+    assert m["drift_mm"] == pytest.approx(0.057, abs=1e-6)
+    assert m["n_groups"] == 2 * RESIDUAL_MIN_GROUPS
+    assert abs(m["y_mm"]) < 1e-9 and abs(m["z_mm"]) < 1e-9
 
 
 def test_a_group_with_a_step_outside_the_window_is_not_used():
-    vols, g = _synthetic(OFFSET_MIN_GROUPS, 0.3)
+    vols, g = _synthetic(RESIDUAL_MIN_GROUPS, 0.1)
     for vol in vols:
         vol["dep_in_window"][::5] = False      # one step of every group
-    assert measure_drift_offset(vols, g) is None
+    assert measure_drift_residual(vols, g) is None
 
 
-def test_too_few_groups_leave_the_offset_unmeasured():
-    vols, g = _synthetic(OFFSET_MIN_GROUPS // 2 - 1, 0.3)
-    assert measure_drift_offset(vols, g) is None
+def test_too_few_groups_leave_the_residual_unmeasured():
+    vols, g = _synthetic(RESIDUAL_MIN_GROUPS // 2 - 1, 0.1)
+    assert measure_drift_residual(vols, g) is None
 
 
 def test_a_transverse_bias_is_refused():
-    vols, g = _synthetic(OFFSET_MIN_GROUPS, 0.3, y_bias=0.2)
-    with pytest.raises(NominalGeometryError, match="cannot correct"):
-        measure_drift_offset(vols, g)
+    vols, g = _synthetic(RESIDUAL_MIN_GROUPS, 0.1, y_bias=0.2)
+    with pytest.raises(NominalGeometryError, match="disagrees with the deposits"):
+        measure_drift_residual(vols, g)
+
+
+def test_hits_at_the_tick_edge_are_refused():
+    vols, g = _synthetic(RESIDUAL_MIN_GROUPS, 0.457)      # half a tick + response
+    with pytest.raises(NominalGeometryError, match="tick convention"):
+        measure_drift_residual(vols, g)
 
 
 # ---------------------------------------------------------------------------
@@ -132,14 +144,12 @@ def f3_reader():
 
 
 @f3
-def test_f3_the_drift_offset_is_measured_on_the_first_event(f3_reader):
-    m = f3_reader.drift_offset
+def test_f3_the_hits_lie_on_the_nominal_deposits(f3_reader):
+    m = f3_reader.drift_residual
     assert m is not None and m["event"] == "entry_000000"
-    # 0.571 tick at 0.8 mm per tick: half a tick of index convention plus the
-    # response shape; y and z unbiased
-    assert m["x_offset_mm"] == pytest.approx(0.459, abs=0.01)
-    assert abs(m["y_bias_mm"]) < 0.01 and abs(m["z_bias_mm"]) < 0.01
-    assert f3_reader.drift_geometry.x_offset_mm == m["x_offset_mm"]
+    # 0.07 tick of pixel response timing; y and z unbiased
+    assert m["drift_mm"] == pytest.approx(0.059, abs=0.01)
+    assert abs(m["y_mm"]) < 0.01 and abs(m["z_mm"]) < 0.01
 
 
 @f3

@@ -1,5 +1,5 @@
 """
-Writer and reader for the 4.x on-disk format (4.3.0 written).
+Writer and reader for the 4.x on-disk format (4.4.0 written).
 
 One particle table, and each point stored exactly once.  See
 :mod:`pysupera.layout` for how a single event's ordering, row selection and
@@ -11,7 +11,7 @@ Layout
 ------
 ::
 
-    format_version   scalar str  "4.3.0"
+    format_version   scalar str  "4.4.0"
     n_events         scalar int64
     events/offsets   (n_events+1,) int64   particle rows per event
     events/input, events/input_event, events/jaxtpc_entry, inputs/*
@@ -111,13 +111,11 @@ the original vertex row survives as ``vertex_id``.
 
 Nominal frame (4.3): ``*_nominal`` is where the readout puts a point,
 assuming the interaction at Geant4 ``t = 0``: ``x - drift_direction *
-drift_velocity * t + drift_direction * x_offset``, ``y`` and ``z`` unchanged
-(:mod:`pysupera.nominal`), the frame of the JAXTPC hits.  ``x_offset`` is
-where the image centres a deposit's charge relative to that, measured from
-the hits on the first event with enough groups (0.46 mm toward the anode on
-the f3_10k campaign); the root attribute ``nominal_geometry`` records, per
-input, the geometry and the measurement.  Status 3 (no readout geometry)
-until it is measured.  The physical ``first_pos`` / ``last_pos`` and vertex
+drift_velocity * t``, ``y`` and ``z`` unchanged (:mod:`pysupera.nominal`): the
+frame of the JAXTPC hits placed at their bin centres, tick included (4.4; 4.3
+moved a pixel input's points half a tick toward the anode instead).  The root
+attribute ``nominal_geometry`` records, per input, the geometry and, for
+pixel, how far the hits measure from it (``hit_residual``).  The physical ``first_pos`` / ``last_pos`` and vertex
 ``x, y, z`` are unchanged.  A 4.2 file has none of these columns, and the
 reader leaves them out.
 """
@@ -137,7 +135,9 @@ _LE_CODE = _ST.kLEScatter.value
 #: 4.3.0: nominal-frame endpoints and vertices (pysupera.nominal); a JAXTPC
 #: format 3 step counts only if its own charge reached the window; a Michel
 #: or delta group's last point is its electron's (pysupera.kinematics).
-FORMAT_VERSION_V3 = "4.3.0"
+#: 4.4.0: a pixel input's nominal points carry no half-tick offset; its hits
+#: are at the tick centre.
+FORMAT_VERSION_V3 = "4.4.0"
 
 #: points/flat's columns when nothing else is given: a deposit, as the plain
 #: EDepSim reader produces it.  JAXTPC input adds direction and momentum.

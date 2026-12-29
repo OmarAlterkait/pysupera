@@ -214,20 +214,21 @@ def test_mm_per_tick_is_the_period_times_the_velocity():
     assert MIRRORED.x_anode_mm == 2160.0 and MIRRORED.x_cathode_mm == 0.0
 
 
-def test_to_xyz_uses_the_pixel_centre():
-    """Pixel 0 sits half a pitch inside the boundary, not on it."""
+def test_to_xyz_uses_the_bin_centre():
+    """Pixel 0 and tick 0 sit half a bin inside the boundary, not on it."""
     x, y, z = GEOM.to_xyz([0], [0], [0])
     assert y[0] == pytest.approx(-2160.0 + 2.16)
     assert z[0] == pytest.approx(-2160.0 + 2.16)
+    assert x[0] == pytest.approx(-2160.0 + 0.4)
 
 
 def test_to_xyz_drifts_away_from_the_anode():
     x, _, _ = GEOM.to_xyz([0], [0], [100])
     # drift_direction -1 puts the anode at x_min, so x grows with tick
-    assert x[0] == pytest.approx(-2160.0 + 80.0)
+    assert x[0] == pytest.approx(-2160.0 + 80.4)
 
     x2, _, _ = MIRRORED.to_xyz([0], [0], [100])
-    assert x2[0] == pytest.approx(2160.0 - 80.0)
+    assert x2[0] == pytest.approx(2160.0 - 80.4)
 
 
 def test_reference_tick_moves_the_origin_of_the_drift_coordinate():
@@ -240,7 +241,7 @@ def test_reference_tick_moves_the_origin_of_the_drift_coordinate():
     shifted = replace(GEOM, reference_tick=100.0)
     x0, _, _ = GEOM.to_xyz([0], [0], [100])
     x1, _, _ = shifted.to_xyz([0], [0], [100])
-    assert x1[0] == pytest.approx(GEOM.x_anode_mm)      # zero elapsed time
+    assert x1[0] == pytest.approx(GEOM.x_anode_mm + 0.4)      # the first tick after it
     assert x0[0] - x1[0] == pytest.approx(80.0)
 
 

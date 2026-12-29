@@ -66,10 +66,10 @@ def test_inverse_of_pixel_hits_to_xyz(v):
     z = rng.uniform(-2000, 2000, n)
     t_us = rng.uniform(-300, 1300, n)
     # JAXTPC: drift time from the anode plus the deposit time plus the
-    # pre-window, in ticks; pixel index from the lower edge, centre at +0.5
+    # pre-window, in ticks; every index from its lower edge, centre at +0.5
     x_anode = g.x_anode_mm
     drift_us = DDIR[v] * (x_anode - x) / V
-    tick = REF_TICK + (drift_us + t_us) / DT_US
+    tick = REF_TICK + (drift_us + t_us) / DT_US - 0.5
     py = (y - g.y_min_mm) / PITCH - 0.5
     pz = (z - g.z_min_mm) / PITCH - 0.5
     hx, hy, hz = g.to_xyz(py, pz, tick)
@@ -186,7 +186,7 @@ def test_writer_reader_round_trip(tmp_path, label):
     with (LabelWriter(p) if label else open_writer_v3(p)) as w:
         w.append_event(lay)
     with h5py.File(p) as f:
-        assert f["format_version"][()].decode() == "4.3.0"
+        assert f["format_version"][()].decode() == "4.4.0"
         g = f["entry_000000/particles"] if label else f["particles"]
         assert g["first_pos_nominal"].shape == (len(lay.rows), 3)
         assert g["first_pos_nominal"].dtype == np.float32 and g["first_status"].dtype == np.int8
