@@ -672,9 +672,9 @@ class JaxtpcHDF5Reader(EventReaderBase):
         # it cannot serve (space charge, a stated geometry that disagrees
         # with the file) stops before its first event.
         self._drift_geom = self._read_drift_geometry()
-        #: the drift-offset measurement, made on the first event with enough
-        #: groups (pysupera.nominal.measure_drift_offset); None until then
-        self._drift_offset = None
+        #: hits against nominal deposits, on the first event with enough
+        #: groups (pysupera.nominal.measure_drift_residual); None until then
+        self._drift_residual = None
         if point_source == 'hits':
             self._check_same_batch()
 
@@ -1510,7 +1510,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         csr_off = 0
         self._on_sensor = {}
         volumes = []
-        offset_input = []      # for the drift offset, until it is measured
+        residual_input = []    # for the drift residual, until it is measured
         for v, seg_vol in enumerate(seg_volumes):
             vol_key = f'volume_{v}'
             if vol_key not in ev:
@@ -1552,10 +1552,10 @@ class JaxtpcHDF5Reader(EventReaderBase):
                 if want_de:
                     entry['group_de'] = de
             volumes.append(entry)
-            if self._offset_wanted() and 'in_window' in seg_vol:
+            if self._residual_wanted() and 'in_window' in seg_vol:
                 hx, hy, hz = self._pixel_geoms[v].to_xyz(
                     hits['py'], hits['pz'], hits['tick'])
-                offset_input.append({
+                residual_input.append({
                     'volume': v,
                     'hit_xyz': np.stack([hx, hy, hz], 1),
                     'hit_charge': hits['charge'],
@@ -1576,8 +1576,8 @@ class JaxtpcHDF5Reader(EventReaderBase):
                 trunc_after += a
                 trunc_total += tot
 
-        if offset_input:
-            self._measure_drift_offset(event_key, offset_input)
+        if residual_input:
+            self._measure_drift_residual(event_key, residual_input)
 
         # dt is needed only to express the time column and to convert t0 into
         # ticks; the calibration recovered it alongside the geometry.
@@ -1674,8 +1674,8 @@ class JaxtpcHDF5Reader(EventReaderBase):
                     'de': st['de'].astype(np.float32),
                     'dx': st['dx'].astype(np.float32),
                     't0_us': st['t'] / np.float32(1000.0),
-                    # step_deposit's own columns, for the drift-offset
-                    # measurement (pysupera.nominal.measure_drift_offset)
+                    # step_deposit's own columns, for the drift residual
+                    # (pysupera.nominal.measure_drift_residual)
                     'charge': dep['charge'],
                     'in_window': dep['in_window'],
                     'group': g,
@@ -1897,7 +1897,7 @@ class JaxtpcHDF5Reader(EventReaderBase):
         cfg = self._inst_file.get('config')
         if not self._format3 or cfg is None or 'volume_ranges' not in cfg:
             # Only format 3 states the whole geometry (and has the per-step
-            # charge and window bits the drift offset is measured from).
+            # charge and window bits the drift residual is measured from).
             import warnings
             warnings.warn(
                 f"{self._inst_path} is not a format 3 JAXTPC file: the "
@@ -1911,47 +1911,32 @@ class JaxtpcHDF5Reader(EventReaderBase):
             pixel_drift_direction=self._pixel_drift_direction,
             drift_velocity_mm_us=self._drift_velocity_mm_us)
 
-    def _offset_wanted(self):
-        """Whether this event's hits should be used to measure the drift offset."""
+    def _residual_wanted(self):
+        """Whether this event's hits should be used to measure the drift residual."""
         return (self._drift_geom is not None and self._format3
-                and self._drift_offset is None)
+                and self._drift_residual is None)
 
-    def _measure_drift_offset(self, event_key, offset_input):
+    def _measure_drift_residual(self, event_key, residual_input):
         """
-        Measure the drift offset on this event's groups
-        (:func:`pysupera.nominal.measure_drift_offset`) and fold it into the
-        drift geometry.  An event with too few usable groups leaves it
-        unmeasured, for the next event to try.
+        Check on this event's groups that the hits lie where the nominal frame
+        puts their deposits (:func:`pysupera.nominal.measure_drift_residual`,
+        which raises if they do not).  An event with too few usable groups
+        leaves it unmeasured, for the next event to try.
         """
-        import dataclasses
-        from ..nominal import measure_drift_offset
-        m = measure_drift_offset(offset_input, self._drift_geom)
-        if m is None:
-            return
-        m['event'] = event_key
-        self._drift_offset = m
-        self._drift_geom = dataclasses.replace(self._drift_geom,
-                                               x_offset_mm=m['x_offset_mm'])
+        from ..nominal import measure_drift_residual
+        m = measure_drift_residual(residual_input, self._drift_geom)
+        if m is not None:
+            self._drift_residual = dict(m, event=event_key)
 
     @property
     def drift_geometry(self):
-        """
-        The :class:`~pysupera.nominal.DriftGeometry` of this input, or None.
-
-        For a pixel input it is None until the drift offset has been measured
-        (on the first event with enough groups), so no nominal point is ever
-        written without it: those rows get status 3, not a point half a tick
-        off its hits.
-        """
-        if (self._drift_geom is not None and self._point_source == 'hits'
-                and self._drift_offset is None):
-            return None
+        """The :class:`~pysupera.nominal.DriftGeometry` of this input, or None."""
         return self._drift_geom
 
     @property
-    def drift_offset(self):
-        """The drift-offset measurement (dict), or None before it is made."""
-        return self._drift_offset
+    def drift_residual(self):
+        """The hits-to-nominal residual (dict), or None before it is measured."""
+        return self._drift_residual
 
     @property
     def pixel_geometry(self) -> list | None:

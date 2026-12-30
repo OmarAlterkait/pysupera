@@ -441,7 +441,7 @@ function buildHits(){
       const on = !p.lab.on || Number(p.lab.on[h]);
       if(!off && !on) continue;
       const py = p.hit.py[h], pz = p.hit.pz[h], t = p.hit.tick[h];
-      H.pts[k*3]   = g.x_anode_mm - g.drift_direction * (t - g.reference_tick) * g.mm_per_tick;
+      H.pts[k*3]   = g.x_anode_mm - g.drift_direction * (t + 0.5 - g.reference_tick) * g.mm_per_tick;
       H.pts[k*3+1] = g.y_min_mm + (py + 0.5) * g.pitch_mm;
       H.pts[k*3+2] = g.z_min_mm + (pz + 0.5) * g.pitch_mm;
       H.e[k] = p.hit.q[h];

@@ -56,10 +56,14 @@ what a real detector has to determine separately.  Writing ``T`` for the
 elapsed time a hit's tick stands for, measured from the tick at which a
 deposit sitting on the anode at Geant4 ``t = 0`` would be recorded::
 
-    T = (tick - reference_tick) * dt
+    T = (tick + 0.5 - reference_tick) * dt
 
     x = x_anode - drift_direction * T * v                 # 'nominal'
     x = x_anode - drift_direction * (T - t0) * v          # 'true_t0'
+
+A tick index is a bin, like a pixel index: tick ``k`` holds the charge that
+arrives in ``[k, k + 1)``, so a hit is placed at the bin's centre on all three
+axes.
 
 ``'nominal'`` is what a detector can actually do: assume the interaction
 happened at the beam time.  Its x is then offset from the true x by exactly
@@ -160,12 +164,13 @@ class VolumePixelGeometry:
         return self.x_min_mm if self.drift_direction == 1 else self.x_max_mm
 
     def to_xyz(self, py, pz, tick):
-        """``(py, pz, tick)`` -> ``(x, y, z)`` in mm, as float32 arrays."""
-        # +0.5 puts the point at the pixel centre rather than its lower edge;
-        # without it every point is biased by half a pitch.
+        """``(py, pz, tick)`` indices -> ``(x, y, z)`` in mm, float32 arrays."""
+        # All three indices are bins; +0.5 puts the point at the bin centre
+        # rather than its lower edge.  Without it every point is biased by
+        # half a pitch, or half a tick.
         y = self.y_min_mm + (np.asarray(py, dtype=np.float32) + 0.5) * self.pitch_mm
         z = self.z_min_mm + (np.asarray(pz, dtype=np.float32) + 0.5) * self.pitch_mm
-        elapsed = np.asarray(tick, dtype=np.float32) - np.float32(self.reference_tick)
+        elapsed = np.asarray(tick, dtype=np.float32) + np.float32(0.5 - self.reference_tick)
         x = self.x_anode_mm - self.drift_direction * (elapsed * self.mm_per_tick)
         return (x.astype(np.float32, copy=False),
                 y.astype(np.float32, copy=False),
@@ -515,9 +520,10 @@ def build_hit_point_cloud(volumes, track_ids_edepsim, *,
                 geom.drift_direction * geom.drift_velocity_mm_us)
             sh.append(t0v.astype(np.float32, copy=False))
         xs.append(x); ys.append(y); zs.append(z)
-        # The time column follows whichever x convention is in force, so the
-        # two never disagree about when a point happened.
-        ts.append((tick * np.float32(time_step_us)).astype(np.float32))
+        # The time column follows whichever x convention is in force (and the
+        # same tick centre), so the two never disagree about when a point
+        # happened.
+        ts.append(((tick + np.float32(0.5)) * np.float32(time_step_us)).astype(np.float32))
 
         q = hits['charge']
         if energy == 'charge':
@@ -748,7 +754,7 @@ def verify_volume_geometry(geom, py, pz, tick, t0, xyz_truth, volume_id=0):
 
     py = np.asarray(py, dtype=np.float64)
     pz = np.asarray(pz, dtype=np.float64)
-    tick = np.asarray(tick, dtype=np.float64)
+    tick = np.asarray(tick, dtype=np.float64) + 0.5     # bin centre
     t0 = np.asarray(t0, dtype=np.float64)
     xt, yt, zt = (np.asarray(xyz_truth[:, i], dtype=np.float64)
                   for i in range(3))
@@ -962,7 +968,7 @@ def calibrate_volume(py, pz, tick, t0, xyz_truth, volume_id=0,
 
     py = np.asarray(py, dtype=np.float64)
     pz = np.asarray(pz, dtype=np.float64)
-    tick = np.asarray(tick, dtype=np.float64)
+    tick = np.asarray(tick, dtype=np.float64) + 0.5     # bin centre
     t0 = np.asarray(t0, dtype=np.float64)
     xt, yt, zt = (np.asarray(xyz_truth[:, i], dtype=np.float64)
                   for i in range(3))

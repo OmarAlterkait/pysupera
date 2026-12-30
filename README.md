@@ -295,7 +295,7 @@ assuming t0 at the beam time — on the right. Hit positions come from the
 pixel geometry the run records in the output's `pixel_geometry` attribute:
 
 ```
-x = x_anode − drift_direction · (tick − reference_tick) · mm_per_tick
+x = x_anode − drift_direction · (tick + ½ − reference_tick) · mm_per_tick
 y = y_min + (py + ½) · pitch        z = z_min + (pz + ½) · pitch
 ```
 
@@ -705,7 +705,11 @@ with read_events("output.h5") as store:
 ## Output File Format
 
 `run_pysupera` writes a single HDF5 file. This section describes format
-**4.3.0**, recorded in the scalar dataset `format_version`.
+**4.4.0**, recorded in the scalar dataset `format_version`.
+
+4.4.0 changes no layout: a pixel input's `*_nominal` points lose the half-tick
+offset 4.3 gave them, because hits are now placed at the tick centre (see
+[Nominal positions](#nominal-positions-43)).
 
 4.3.0 adds columns and the root attribute `nominal_geometry`, and changes how
 two first/last points are chosen:
@@ -817,7 +821,7 @@ rows); a group's track is its first step's.
 ### Layout
 
 ```
-format_version   scalar str   "4.3.0"
+format_version   scalar str   "4.4.0"
 n_events         scalar int64
 events/offsets   (n_events+1,) int64   particle rows per event
 events/input, input_event, jaxtpc_entry  where each event came from    } 4.1;
@@ -863,7 +867,7 @@ but the points stored are the true deposits behind them.
 | `hit_x_from` | partitioning, `point_source=hits` | `nominal` (x from the drift tick, t0 at the beam time) or `true_t0`; see [`reader.hit_x_from`](#the-drift-coordinate--readerhit_x_from) |
 | `readout_type` | `hit_labels/` | `pixel` or `wire`: the JAXTPC readout whose hits are labelled |
 | `pixel_geometry` | `hit_labels/` | JSON, one entry per volume: the anode, pitch, drift velocity and tick the hits were placed with; `vis_drift.html` uses it |
-| `nominal_geometry` | the `*_nominal` columns | JSON list, one entry per input (`events/input`): `ranges_mm` and `drift_direction` per volume, `velocity_mm_us`, `x_offset_mm`, and `x_offset_measured` — the drift-offset measurement (`x_offset_mm`, `n_groups`, `sd_mm`, `y_bias_mm`, `z_bias_mm`, `event`) or null; null for an input without readout geometry. See [Nominal positions](#nominal-positions-43) |
+| `nominal_geometry` | the `*_nominal` columns | JSON list, one entry per input (`events/input`): `ranges_mm` and `drift_direction` per volume, `velocity_mm_us`, and `hit_residual` — for pixel, how far the hits sit from their deposits' nominal positions (`drift_mm`, `n_groups`, `sd_mm`, `y_mm`, `z_mm`, `event`) or null; null for an input without readout geometry. See [Nominal positions](#nominal-positions-43) |
 | `n_issues` | `issues/` | rows in `issues/`; per code in `issues.attrs["n_<name>"]` |
 
 Attributes that do not apply to a run are not written: a plain EDepSim run
@@ -1141,7 +1145,7 @@ to be where the image puts the particle. `first_pos_nominal`,
 ([`pysupera.nominal`](pysupera/nominal.py)):
 
 ```
-x_nominal = x − drift_direction · v · t + drift_direction · x_offset
+x_nominal = x − drift_direction · v · t
 y_nominal = y,   z_nominal = z
 ```
 
@@ -1150,22 +1154,23 @@ position (JAXTPC's half-open ranges). Each endpoint is moved with its volume's
 drift direction, so a cathode-crossing particle's first and last points land
 on the two pieces the image shows.
 
-**`x_offset` is measured, not assumed.** A hit's x comes from its tick index,
-and the charge a deposit leaves is centred about half a tick from its arrival
-in that coordinate, plus a little for the response shape. Without the
-correction every nominal point would sit half a tick off its own hits — more
-than a sub-pixel point model resolves. On the first event of each input with
-at least 200 usable groups (≥ 10 hits, every step's charge inside the
+**Hits are bins, label points are not.** Tick `k` holds the charge that
+arrives in `[k, k + 1)`, so a hit belongs at the bin's centre, `k + ½`, as it
+does at the pixel's centre in y and z. A label point is a continuous position
+and takes no such correction. Anyone who draws the hits next to these points
+has to use the bin centres on all three axes. (4.3 placed hits at the tick's
+lower edge and moved the pixel points 0.46 mm to match; since 4.4 neither is
+done, and wire and pixel points follow the same formula.)
+
+For a pixel input this is checked on the data. On the first event of each input
+with at least 200 usable groups (≥ 10 hits, every step's charge inside the
 window), pysupera compares each group's hit-charge centroid with its
-deposits' charge-weighted nominal centroid and takes the median shift along
-the drift. On the f3_10k pixel campaign: **0.459 mm (0.57 tick) toward the
-anode** in both volumes, spread 0.08 mm over 42,419 groups, y and z unbiased
-(< 0.002 mm). A transverse bias above 0.05 mm stops the run instead, since a
-shift along x cannot correct it. The run prints the measurement
-(`[run] drift offset ...`) and records it per input in the root attribute
-`nominal_geometry`. Until it is made — or for a non-format-3 input — the
-reader reports no geometry, and the points get status 3 rather than ones
-half a tick off.
+deposits' charge-weighted nominal centroid. On the f3_10k pixel campaign the
+hits sit **0.06 mm (0.07 tick) toward the anode**, the timing of the pixel
+response, spread 0.08 mm over 42,419 groups, and within 0.002 mm in y and z.
+The residual is printed (`[run] hits vs nominal deposits ...`) and recorded per
+input in the root attribute `nominal_geometry`; it is not applied to the
+points. More than 0.2 mm along the drift, or 0.05 mm across it, stops the run.
 
 The rest of the geometry comes from the hits file's `config`
 (`volume_ranges`, `drift_direction`, `velocity_cm_us`); a stated
@@ -1176,7 +1181,7 @@ transverse position too and needs the map JAXTPC applied.
 
 `*_status`: 0 ok; 1 the true position is in no volume; 2 no position (no
 point at all, such as a shower's last); 3 no readout geometry (plain EDepSim,
-pre-format-3 JAXTPC, or before the offset is measured). The nominal columns
+pre-format-3 JAXTPC). The nominal columns
 are NaN unless the status is 0. `*_volume` is the volume, -1 for none.
 
 ### Interaction columns
@@ -1513,8 +1518,8 @@ This and the next few settings shape the cloud a pixel run *partitions*; none
 of them changes what is stored, since `points/flat` holds the true deposits
 at their true positions. `vis_drift.html` computes the nominal x of every hit
 itself, from the `pixel_geometry` root attribute the run writes. The 4.3
-`*_nominal` endpoint columns are in this `nominal` frame, plus the measured
-drift offset (see [Nominal positions](#nominal-positions-43)), whatever
+`*_nominal` endpoint columns are in this `nominal` frame (see
+[Nominal positions](#nominal-positions-43)), whatever
 `hit_x_from` the partitioning used.
 
 `y` and `z` are pure geometry and invert exactly, to half a pixel. `x` is
@@ -1523,7 +1528,7 @@ measures `t_drift + t0`, and `t0` is precisely what a real detector has to
 determine separately. Writing `T` for the time a hit's tick stands for,
 
 ```
-T = (tick − reference_tick) · time_step
+T = (tick + ½ − reference_tick) · time_step
 ```
 
 | | `nominal` (default) | `true_t0` |
